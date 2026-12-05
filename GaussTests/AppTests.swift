@@ -34,4 +34,20 @@ final class AppTests: XCTestCase {
     func testGhostHiddenAtStart() {
         XCTAssertFalse(CalcTextView.shouldShowGhost(in: "Braz", cursorPos: 0))
     }
+
+    func testFreshLineNotAddedToEmptyDocument() {
+        XCTAssertFalse(CalculatorWindowController.needsFreshLine(""))
+    }
+
+    func testFreshLineAddedAfterExpression() {
+        XCTAssertTrue(CalculatorWindowController.needsFreshLine("2 + 2"))
+    }
+
+    func testFreshLineNotAddedAfterTrailingNewline() {
+        XCTAssertFalse(CalculatorWindowController.needsFreshLine("2 + 2\n"))
+    }
+
+    func testFreshLineAddedWhenLastLineHasOnlySpaces() {
+        XCTAssertTrue(CalculatorWindowController.needsFreshLine("2 + 2\n  "))
+    }
 }
