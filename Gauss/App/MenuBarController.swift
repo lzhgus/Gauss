@@ -1,4 +1,5 @@
 import Cocoa
+import KeyboardShortcuts
 
 func debugLog(_ message: String) {
     let logFile = NSHomeDirectory() + "/gauss-debug.log"
@@ -13,6 +14,7 @@ func debugLog(_ message: String) {
 }
 
 /// Manages the menu bar status item and its dropdown menu.
+@MainActor
 final class MenuBarController: NSObject {
 
     private var statusItem: NSStatusItem!
@@ -62,9 +64,10 @@ final class MenuBarController: NSObject {
         let toggleItem = NSMenuItem(
             title: "Show Gauss",
             action: #selector(toggleWindowAction),
-            keyEquivalent: " "
+            keyEquivalent: ""
         )
-        toggleItem.keyEquivalentModifierMask = .control
+        // Shows the hotkey actually configured, and follows it when it is changed in Preferences.
+        toggleItem.setShortcut(for: .toggleGauss)
         toggleItem.target = self
         toggleItem.tag = 100 // tag for dynamic title updates
         menu.addItem(toggleItem)
