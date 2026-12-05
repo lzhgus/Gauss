@@ -71,10 +71,30 @@ final class CalculatorWindowController: NSWindowController {
 
     override func showWindow(_ sender: Any?) {
         super.showWindow(sender)
+        moveCaretToFreshLine()
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.resultView.update(with: self.lineResults, textView: self.calcTextView)
         }
+    }
+
+    /// Puts the caret on an empty line at the end of the document, so a new expression
+    /// can be typed right away while the earlier lines stay visible above it.
+    private func moveCaretToFreshLine() {
+        window?.makeFirstResponder(calcTextView)
+        let end = NSRange(location: (calcTextView.string as NSString).length, length: 0)
+        calcTextView.setSelectedRange(end)
+        if Self.needsFreshLine(calcTextView.string) {
+            // insertText goes through didChangeText, so the document is re-evaluated and saved.
+            calcTextView.insertText("\n", replacementRange: end)
+        }
+        calcTextView.scrollRangeToVisible(calcTextView.selectedRange())
+    }
+
+    /// A newline is added only when the last line has text, so repeated opening
+    /// does not pile up empty lines.
+    static func needsFreshLine(_ text: String) -> Bool {
+        !text.isEmpty && !text.hasSuffix("\n")
     }
 
     @available(*, unavailable)
