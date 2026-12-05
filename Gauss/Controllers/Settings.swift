@@ -15,6 +15,7 @@ final class Settings {
         case fontSize
         case alwaysOnTop
         case launchAtLogin
+        case showWindowAtLaunch
         case currencyUpdateInterval
         case appearanceMode
     }
@@ -56,6 +57,13 @@ final class Settings {
     var launchAtLogin: Bool {
         get { defaults.bool(forKey: Key.launchAtLogin.rawValue) }
         set { defaults.set(newValue, forKey: Key.launchAtLogin.rawValue); notify() }
+    }
+
+    /// Whether the calculator window opens when the app starts (default true).
+    /// Off suits launching at login: the app then waits in the menu bar for the hotkey.
+    var showWindowAtLaunch: Bool {
+        get { defaults.object(forKey: Key.showWindowAtLaunch.rawValue) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Key.showWindowAtLaunch.rawValue); notify() }
     }
 
     /// Interval between currency rate updates, in seconds (default 4 hours).

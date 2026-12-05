@@ -14,6 +14,7 @@ final class PreferencesWindowController: NSWindowController {
     private var appearancePopUp: NSPopUpButton!
     private var alwaysOnTopCheckbox: NSButton!
     private var launchAtLoginCheckbox: NSButton!
+    private var showWindowAtLaunchCheckbox: NSButton!
     private var currencyIntervalPopUp: NSPopUpButton!
 
     // MARK: - Date Format Options
@@ -150,6 +151,9 @@ final class PreferencesWindowController: NSWindowController {
         launchAtLoginCheckbox = NSButton(checkboxWithTitle: "Launch at Login", target: self, action: #selector(launchAtLoginChanged))
         mainStack.addArrangedSubview(launchAtLoginCheckbox)
 
+        showWindowAtLaunchCheckbox = NSButton(checkboxWithTitle: "Show Window at Launch", target: self, action: #selector(showWindowAtLaunchChanged))
+        mainStack.addArrangedSubview(showWindowAtLaunchCheckbox)
+
         // --- Separator ---
         mainStack.addArrangedSubview(makeSeparator())
 
@@ -227,6 +231,7 @@ final class PreferencesWindowController: NSWindowController {
 
         alwaysOnTopCheckbox.state = settings.alwaysOnTop ? .on : .off
         launchAtLoginCheckbox.state = settings.launchAtLogin ? .on : .off
+        showWindowAtLaunchCheckbox.state = settings.showWindowAtLaunch ? .on : .off
 
         if let idx = currencyIntervalOptions.firstIndex(where: { $0.interval == settings.currencyUpdateInterval }) {
             currencyIntervalPopUp.selectItem(at: idx)
@@ -275,6 +280,10 @@ final class PreferencesWindowController: NSWindowController {
                 debugLog("Launch at login error: \(error)")
             }
         }
+    }
+
+    @objc private func showWindowAtLaunchChanged() {
+        Settings.shared.showWindowAtLaunch = (showWindowAtLaunchCheckbox.state == .on)
     }
 
     @objc private func currencyIntervalChanged() {
