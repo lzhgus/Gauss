@@ -154,6 +154,55 @@ final class MatcherTests: XCTestCase {
         XCTAssertEqual(result, expected)
     }
 
+    func testAssignmentWithConversion() {
+        // x = 10 eur in usd
+        let result = matcher.match([
+            .identifier("x"), .assignment, .number(10), .identifier("eur"),
+            .keyword(.in), .identifier("usd")
+        ])
+        let expected = Expression.assignment("x", Expression.conversion(
+            Expression.literal(.currency(10, "EUR")),
+            "usd"
+        ))
+        XCTAssertEqual(result, expected)
+    }
+
+    func testConversionInsideParentheses() {
+        // (10 eur in usd) + 10 usd
+        let result = matcher.match([
+            .leftParen, .number(10), .identifier("eur"), .keyword(.in), .identifier("usd"), .rightParen,
+            .op(.add), .number(10), .identifier("usd")
+        ])
+        let expected = Expression.arithmetic(
+            Expression.conversion(Expression.literal(.currency(10, "EUR")), "usd"),
+            .add,
+            Expression.literal(.currency(10, "USD"))
+        )
+        XCTAssertEqual(result, expected)
+    }
+
+    func testCompoundAssignmentWithConversion() {
+        // x += 10 eur in usd
+        let result = matcher.match([
+            .identifier("x"), .compoundAssignment(.add), .number(10), .identifier("eur"),
+            .keyword(.in), .identifier("usd")
+        ])
+        let expected = Expression.compoundAssignment("x", .add, Expression.conversion(
+            Expression.literal(.currency(10, "EUR")),
+            "usd"
+        ))
+        XCTAssertEqual(result, expected)
+    }
+
+    func testAssignmentWithPercentOf() {
+        // x = 20% of 150
+        let result = matcher.match([
+            .identifier("x"), .assignment, .percentage(20), .keyword(.of), .number(150)
+        ])
+        let expected = Expression.assignment("x", Expression.percentOf(20, Expression.literal(.number(150))))
+        XCTAssertEqual(result, expected)
+    }
+
     // MARK: - Function Calls
 
     func testFunctionCall() {

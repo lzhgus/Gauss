@@ -82,6 +82,19 @@ final class IntegrationTests: XCTestCase {
         XCTAssertEqual(results[3].value, .number(60))
     }
 
+    func testConversionInsideParentheses() {
+        let engine = try! GaussEngine()
+        engine.currencyConverter.updateRates(["USD": 1.0, "EUR": 0.9238])
+        let result = engine.evaluateLine("(10 eur in usd) + 10 usd")
+        if case .currency(let amount, let code) = result.value {
+            XCTAssertEqual(code, "USD")
+            XCTAssertEqual(amount, 10 / 0.9238 + 10, accuracy: 0.0001)
+        } else {
+            XCTFail("Expected currency result, got \(result.value)")
+        }
+        XCTAssertEqual(result.formatted, "$20.82")
+    }
+
     func testInfinityFormatting() {
         let engine = try! GaussEngine()
         XCTAssertEqual(engine.evaluateLine("5 / 0").formatted, "∞")
