@@ -32,8 +32,8 @@ Updates are delivered automatically via [Sparkle](https://sparkle-project.org)
   Variable names are case-insensitive (`Price` = `price`).
 - **Units** — length, mass, temperature, speed, data, and more
   (`5 km in miles`, `100 lb in kg`).
-- **Currency** — live FX rates from [frankfurter.app](https://frankfurter.app)
-  (`100 USD in EUR`), refreshed periodically.
+- **Currency** — live FX rates for ~160 currencies from [ExchangeRate-API](https://www.exchangerate-api.com)
+  (`100 USD in EUR`, `100 USD in RUB`), refreshed periodically.
 - **Colors** — hex / RGB / HSL conversion (`#ff5733 in rgb`, `rgb(255,87,51) in hsl`).
 - **Base64** — encode and decode (`hello in base64`).
 - **Dates & date math** — `now`, date arithmetic, date differences, workdays,

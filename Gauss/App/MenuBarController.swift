@@ -99,6 +99,15 @@ final class MenuBarController: NSObject {
         currencyItem.tag = 200
         menu.addItem(currencyItem)
 
+        // The free ExchangeRate-API endpoint requires a visible attribution link.
+        let ratesSourceItem = NSMenuItem(
+            title: "Rates By Exchange Rate API",
+            action: #selector(ratesSourceAction),
+            keyEquivalent: ""
+        )
+        ratesSourceItem.target = self
+        menu.addItem(ratesSourceItem)
+
         menu.addItem(.separator())
 
         let quitItem = NSMenuItem(
@@ -132,6 +141,10 @@ final class MenuBarController: NSObject {
 
     @objc private func preferencesAction() {
         onShowPreferences?()
+    }
+
+    @objc private func ratesSourceAction() {
+        NSWorkspace.shared.open(URL(string: "https://www.exchangerate-api.com")!)
     }
 
     @objc private func quitAction() {

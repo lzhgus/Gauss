@@ -42,7 +42,8 @@ final class CurrencyUpdater {
     }
 
     func fetchRates() {
-        guard let url = URL(string: "https://api.frankfurter.app/latest?from=USD") else { return }
+        // open.er-api.com covers ~160 currencies including RUB, which the ECB-based feeds lack.
+        guard let url = URL(string: "https://open.er-api.com/v6/latest/USD") else { return }
 
         URLSession.shared.dataTask(with: url) { [weak self] data, _, error in
             guard let self = self, let data = data, error == nil else {
@@ -52,7 +53,7 @@ final class CurrencyUpdater {
                 return
             }
 
-            // Parse frankfurter.app response: {"base":"USD","date":"...","rates":{"EUR":0.92,...}}
+            // Parse open.er-api.com response: {"result":"success","base_code":"USD","rates":{"EUR":0.92,...}}
             guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let rates = json["rates"] as? [String: Double] else { return }
 
