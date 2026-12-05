@@ -64,7 +64,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Register global hotkey
         KeyboardShortcuts.onKeyUp(for: .toggleGauss) { [weak self] in
-            self?.toggleWindow()
+            self?.toggleFromHotkey()
         }
 
         // Apply initial settings to engine formatter
@@ -105,17 +105,38 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func toggleWindow() {
         guard let window = calculatorWindow.window else { return }
         if window.isVisible {
-            window.orderOut(nil)
+            hideCalculator()
         } else {
-            calculatorWindow.showWindow(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            showCalculator()
         }
+    }
+
+    /// The hotkey hides the calculator only when it is in front; a window left
+    /// behind other apps is brought forward instead of being hidden.
+    private func toggleFromHotkey() {
+        guard let window = calculatorWindow.window else { return }
+        if window.isKeyWindow && NSApp.isActive {
+            hideCalculator()
+        } else {
+            showCalculator()
+        }
+    }
+
+    private func showCalculator() {
+        NSApp.unhide(nil)
+        calculatorWindow.showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func hideCalculator() {
+        calculatorWindow.window?.orderOut(nil)
+        // Hiding the app hands keyboard focus back to the app that was in front before.
+        NSApp.hide(nil)
     }
 
     private func newCalculation() {
         calculatorWindow.clearDocument()
-        calculatorWindow.showWindow(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        showCalculator()
     }
 
     // MARK: - Preferences
