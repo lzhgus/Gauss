@@ -33,22 +33,22 @@ public struct Matcher {
         if case .comment = working[0] { return nil }
 
         // 2. Assignment: identifier = expr
+        // The right-hand side is matched like a whole line, so conversions and
+        // percentage patterns work after "=" too.
         if working.count >= 3,
            case .identifier(let name) = working[0],
            case .assignment = working[1] {
             let rhsTokens = Array(working.dropFirst(2))
-            var parser = ExpressionParser(tokens: rhsTokens, definitions: definitions)
-            guard let rhs = parser.parseExpression(minPrecedence: 0) else { return nil }
+            guard let rhs = match(rhsTokens) else { return nil }
             return .assignment(name, rhs)
         }
 
-        // 3. Compound assignment: identifier += expr
+        // 3. Compound assignment: identifier += expr (right-hand side matched like a whole line)
         if working.count >= 3,
            case .identifier(let name) = working[0],
            case .compoundAssignment(let op) = working[1] {
             let rhsTokens = Array(working.dropFirst(2))
-            var parser = ExpressionParser(tokens: rhsTokens, definitions: definitions)
-            guard let rhs = parser.parseExpression(minPrecedence: 0) else { return nil }
+            guard let rhs = match(rhsTokens) else { return nil }
             return .compoundAssignment(name, op, rhs)
         }
 
@@ -525,10 +525,20 @@ private struct ExpressionParser {
             advance()
             return .literal(.string(s))
 
-        // Parenthesized expression
+        // Parenthesized expression, optionally ending in a conversion: (10 eur in usd)
         case .leftParen:
             advance() // consume '('
-            guard let inner = parseExpression(minPrecedence: 0) else { return nil }
+            guard var inner = parseExpression(minPrecedence: 0) else { return nil }
+            switch (current, peek(offset: 1)) {
+            case (.keyword(.in), .identifier(let target)),
+                 (.keyword(.to), .identifier(let target)),
+                 (.keyword(.as), .identifier(let target)):
+                advance() // consume conversion keyword
+                advance() // consume target identifier
+                inner = .conversion(inner, target)
+            default:
+                break
+            }
             // consume ')'
             if case .rightParen = current {
                 advance()
