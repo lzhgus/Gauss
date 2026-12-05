@@ -74,9 +74,9 @@ public struct Evaluator {
         case .specialToken(let token):
             switch token {
             case .sum, .total:
-                return context.sum
+                return context.sum(convert: amount(of:in:))
             case .avg, .average:
-                return context.avg
+                return context.avg(convert: amount(of:in:))
             case .prev:
                 return context.prev ?? .undefined
             case .today:
@@ -553,6 +553,20 @@ public struct Evaluator {
 
         default:
             return .undefined
+        }
+    }
+
+    /// The amount of `value` in the currency or unit of `target`, for aggregating line results.
+    /// Returns nil when there is no exchange rate for either currency, a unit id is unknown,
+    /// or the two values are not both currencies or both units.
+    private func amount(of value: Value, in target: Value) -> Double? {
+        switch (value, target) {
+        case (.currency(let v, let from), .currency(_, let to)):
+            return from == to ? v : currencyConverter.convert(v, from: from, to: to)
+        case (.unit(let v, let from, _), .unit(_, let to, _)):
+            return from == to ? v : unitConverter.convert(v, fromUnitId: from, toUnitId: to)
+        default:
+            return nil
         }
     }
 
