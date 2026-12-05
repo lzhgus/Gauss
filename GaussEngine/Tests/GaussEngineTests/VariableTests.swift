@@ -131,6 +131,55 @@ final class VariableTests: XCTestCase {
         XCTAssertEqual(results[3].value, .currency(60, "USD"))
     }
 
+    func testSumConvertsCurrenciesIntoFirstCurrency() {
+        engine.currencyConverter.updateRates(["USD": 1.0, "EUR": 0.9238])
+        let results = engine.evaluateDocument("10 usd\n10 eur\nsum")
+        if case .currency(let amount, let code) = results[2].value {
+            XCTAssertEqual(code, "USD")
+            XCTAssertEqual(amount, 10 + 10 / 0.9238, accuracy: 0.0001)
+        } else {
+            XCTFail("Expected currency result, got \(results[2].value)")
+        }
+    }
+
+    func testTotalConvertsCurrenciesIntoFirstCurrency() {
+        engine.currencyConverter.updateRates(["USD": 1.0, "RUB": 80.0])
+        let results = engine.evaluateDocument("1000 rub\n10 usd\ntotal")
+        XCTAssertEqual(results[2].value, .currency(1800, "RUB"))
+    }
+
+    func testSumWithoutRateIsUndefined() {
+        engine.currencyConverter.updateRates(["USD": 1.0])
+        let results = engine.evaluateDocument("10 usd\n10 gbp\nsum")
+        XCTAssertEqual(results[2].value, .undefined)
+    }
+
+    func testSumConvertsUnitsIntoFirstUnit() {
+        let results = engine.evaluateDocument("1 km\n500 m\nsum")
+        XCTAssertEqual(results[2].value, .unit(1.5, "kilometer", "length"))
+    }
+
+    func testAvgConvertsCurrenciesIntoFirstCurrency() {
+        engine.currencyConverter.updateRates(["USD": 1.0, "EUR": 0.9238])
+        let results = engine.evaluateDocument("10 eur\n10 usd\navg")
+        if case .currency(let amount, let code) = results[2].value {
+            XCTAssertEqual(code, "EUR")
+            XCTAssertEqual(amount, 9.619, accuracy: 0.0001)
+        } else {
+            XCTFail("Expected currency result, got \(results[2].value)")
+        }
+    }
+
+    func testAverageConvertsUnitsIntoFirstUnit() {
+        let results = engine.evaluateDocument("1 h\n30 min\naverage")
+        XCTAssertEqual(results[2].value, .unit(0.75, "hour", "time"))
+    }
+
+    func testSumOfNumbersAndCurrencyStaysNumeric() {
+        let results = engine.evaluateDocument("10\n$5\nsum")
+        XCTAssertEqual(results[2].value, .number(15))
+    }
+
     func testPrevOnFirstLine() {
         // prev on line 0 → undefined (no previous line)
         let results = engine.evaluateDocument("prev")

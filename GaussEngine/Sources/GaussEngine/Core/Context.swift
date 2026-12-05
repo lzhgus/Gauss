@@ -29,94 +29,81 @@ public final class Context {
         lineResults[currentLineIndex - 1]
     }
 
-    /// Sum all numeric values in lineResults for indices 0..<currentLineIndex.
-    /// Numbers are summed together. Currencies of the same code are summed.
-    /// Incompatible types are silently excluded.
-    public var sum: Value {
-        let indices = (0..<currentLineIndex).filter { lineResults[$0] != nil }
-        guard !indices.isEmpty else { return .number(0) }
-
-        var numericSum: Double = 0
-        var currencySums: [String: Double] = [:]
-        var hasNumeric = false
-        var hasCurrency = false
-
-        for i in indices {
-            guard let val = lineResults[i] else { continue }
-            switch val {
-            case .number(let v):
-                numericSum += v
-                hasNumeric = true
-            case .currency(let v, let code):
-                currencySums[code, default: 0] += v
-                hasCurrency = true
-            case .unit(let v, _, _):
-                numericSum += v
-                hasNumeric = true
-            case .percentage:
-                // Percentages are not summable amounts — skip them
-                break
-            default:
-                break
+    /// Sum all numbers, currencies and units in lineResults for indices 0..<currentLineIndex.
+    /// When every value is a currency, the sum is in the currency of the first one; when every
+    /// value is a unit of one category, it is in the unit of the first one. Any other mix is
+    /// summed numerically. Percentages are not summable amounts and are skipped.
+    /// - Parameter convert: Returns the amount of a value in the currency or unit of another
+    ///   value, or nil when it cannot be converted (the sum is then undefined).
+    public func sum(convert: (Value, Value) -> Double?) -> Value {
+        let values = (0..<currentLineIndex).compactMap { lineResults[$0] }.filter {
+            switch $0 {
+            case .number, .currency, .unit: return true
+            default: return false
             }
         }
+        guard !values.isEmpty else { return .number(0) }
 
-        // If we only have currency of a single type, return that
-        if hasCurrency && !hasNumeric && currencySums.count == 1 {
-            let (code, amount) = currencySums.first!
-            return .currency(amount, code)
+        if let total = convertedTotal(values, convert: convert) {
+            return total
         }
-
-        // If we have only numbers (and possibly compatible types), return number
-        if hasNumeric && !hasCurrency {
-            return .number(numericSum)
-        }
-
-        // Mixed: just sum everything numerically
-        let totalCurrency = currencySums.values.reduce(0, +)
-        return .number(numericSum + totalCurrency)
+        return .number(values.compactMap(\.numericValue).reduce(0, +))
     }
 
-    /// Average of all summable values for indices 0..<currentLineIndex.
-    public var avg: Value {
-        let indices = (0..<currentLineIndex).filter { lineResults[$0] != nil }
-        guard !indices.isEmpty else { return .number(0) }
-
-        var values: [Double] = []
-        var currencyCode: String?
-        var allSameCurrency = true
-
-        for i in indices {
-            guard let val = lineResults[i] else { continue }
-            switch val {
-            case .number(let v):
-                values.append(v)
-                allSameCurrency = false
-            case .currency(let v, let code):
-                values.append(v)
-                if let existing = currencyCode {
-                    if existing != code { allSameCurrency = false }
-                } else {
-                    currencyCode = code
-                }
-            case .unit(let v, _, _):
-                values.append(v)
-                allSameCurrency = false
-            case .percentage(let v):
-                values.append(v)
-                allSameCurrency = false
-            default:
-                break
+    /// Average of all numbers, currencies, units and percentages for indices 0..<currentLineIndex.
+    /// Currencies and units are converted the same way as in ``sum(convert:)``.
+    public func avg(convert: (Value, Value) -> Double?) -> Value {
+        let values = (0..<currentLineIndex).compactMap { lineResults[$0] }.filter {
+            switch $0 {
+            case .number, .currency, .unit, .percentage: return true
+            default: return false
             }
         }
-
         guard !values.isEmpty else { return .number(0) }
-        let average = values.reduce(0, +) / Double(values.count)
+        let count = Double(values.count)
 
-        if allSameCurrency, let code = currencyCode {
-            return .currency(average, code)
+        switch convertedTotal(values, convert: convert) {
+        case .currency(let total, let code)?:
+            return .currency(total / count, code)
+        case .unit(let total, let id, let category)?:
+            return .unit(total / count, id, category)
+        case let failed?:
+            return failed
+        case nil:
+            return .number(values.compactMap(\.numericValue).reduce(0, +) / count)
         }
-        return .number(average)
+    }
+
+    /// Total of `values` in the currency or unit of the first value, when all values are
+    /// currencies or all are units of the first value's category; `.undefined` when one of
+    /// them cannot be converted. Returns nil for any other mix.
+    private func convertedTotal(_ values: [Value], convert: (Value, Value) -> Double?) -> Value? {
+        guard let first = values.first else { return nil }
+        let sameKind = values.allSatisfy { value in
+            switch (value, first) {
+            case (.currency, .currency):
+                return true
+            case (.unit(_, _, let category), .unit(_, _, let firstCategory)):
+                return category == firstCategory
+            default:
+                return false
+            }
+        }
+        guard sameKind else { return nil }
+
+        var total: Double = 0
+        for value in values {
+            guard let amount = convert(value, first) else { return .undefined }
+            total += amount
+        }
+        switch first {
+        case .currency(_, let code):
+            return .currency(total, code)
+        case .unit(_, let id, let category):
+            return .unit(total, id, category)
+        default:
+            return nil
+        }
     }
 
     /// Clears all state.
