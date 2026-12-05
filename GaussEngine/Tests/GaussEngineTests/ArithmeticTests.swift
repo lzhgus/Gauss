@@ -90,6 +90,64 @@ final class ArithmeticTests: XCTestCase {
         XCTAssertEqual(eval("$8 times 5"), .currency(40, "USD"))
     }
 
+    // MARK: - Mixed Currency Arithmetic
+
+    /// Rebuilds the evaluator with fixed rates (per USD), so results do not depend on the stub table.
+    private func useFixedRates() {
+        let converter = CurrencyConverter()
+        converter.updateRates(["USD": 1.0, "EUR": 0.9238, "RUB": 80.0])
+        evaluator = Evaluator(definitions: definitions, currencyConverter: converter)
+    }
+
+    func testMixedCurrencyAddConvertsIntoLeftCurrency() {
+        useFixedRates()
+        let result = eval("10 usd + 10 eur")
+        if case .currency(let val, let code) = result {
+            XCTAssertEqual(code, "USD")
+            XCTAssertEqual(val, 10 + 10 / 0.9238, accuracy: 0.0001)
+        } else {
+            XCTFail("Expected currency result, got \(result)")
+        }
+    }
+
+    func testMixedCurrencyAddWithEuroOnTheLeft() {
+        useFixedRates()
+        let result = eval("10 eur + 10 usd")
+        if case .currency(let val, let code) = result {
+            XCTAssertEqual(code, "EUR")
+            XCTAssertEqual(val, 19.238, accuracy: 0.0001)
+        } else {
+            XCTFail("Expected currency result, got \(result)")
+        }
+    }
+
+    func testMixedCurrencyAddWithRubles() {
+        useFixedRates()
+        XCTAssertEqual(eval("1000 rub + 10 usd"), .currency(1800, "RUB"))
+    }
+
+    func testMixedCurrencySubtract() {
+        useFixedRates()
+        let result = eval("10 eur - 10 usd")
+        if case .currency(let val, let code) = result {
+            XCTAssertEqual(code, "EUR")
+            XCTAssertEqual(val, 0.762, accuracy: 0.0001)
+        } else {
+            XCTFail("Expected currency result, got \(result)")
+        }
+    }
+
+    func testMixedCurrencyWithoutRateIsUndefined() {
+        useFixedRates()
+        XCTAssertEqual(eval("10 usd + 10 gbp"), .undefined)
+        XCTAssertEqual(eval("10 gbp + 10 usd"), .undefined)
+    }
+
+    func testSameCurrencyWithoutRate() {
+        useFixedRates()
+        XCTAssertEqual(eval("10 gbp + 5 gbp"), .currency(15, "GBP"))
+    }
+
     // MARK: - Percentages
 
     func testPercentOf() {
