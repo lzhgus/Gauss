@@ -93,4 +93,41 @@ final class PercentageTests: XCTestCase {
         let results = engine.evaluateDocument("price = $200\n10% of price")
         XCTAssertEqual(results[1].value, .currency(20, "USD"))
     }
+
+    // MARK: - Percentage after the base
+
+    func testVariableOffPercent() {
+        // price off 10% = 10% off price = 1,080
+        let results = engine.evaluateDocument("price = 1200\nprice off 10%")
+        XCTAssertEqual(results[1].value, .number(1080))
+        XCTAssertEqual(results[1].formatted, "1,080")
+    }
+
+    func testPrevOffPercent() {
+        let results = engine.evaluateDocument("1200\nprev off 10%")
+        XCTAssertEqual(results[1].value, .number(1080))
+    }
+
+    func testVariableOnPercent() {
+        // price on 10% = 10% on price = 1,320
+        let results = engine.evaluateDocument("price = 1200\nprice on 10%")
+        XCTAssertEqual(results[1].value, .number(1320))
+    }
+
+    func testCurrencyVariableOffPercent() {
+        let results = engine.evaluateDocument("price = $1200\nprice off 10%")
+        XCTAssertEqual(results[1].value, .currency(1080, "USD"))
+    }
+
+    func testCurrencyVariableOfPercent() {
+        // price of 10% = 10% of price = $120
+        let results = engine.evaluateDocument("price = $1200\nprice of 10%")
+        XCTAssertEqual(results[1].value, .currency(120, "USD"))
+    }
+
+    func testPercentVariableOffTotal() {
+        // discount = 10%, total = 1000 + 200 = 1,200 → 1,080
+        let results = engine.evaluateDocument("1000\n200\ndiscount = 10%\ndiscount off total")
+        XCTAssertEqual(results[3].value, .number(1080))
+    }
 }

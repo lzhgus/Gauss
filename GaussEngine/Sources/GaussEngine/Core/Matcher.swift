@@ -321,7 +321,8 @@ public struct Matcher {
 
         // Variable/expression-based: tax on price (where tax may be a percentage)
         if case .identifier(let name) = tokens[0] {
-            let leftExpr = Expression.variableRef(name)
+            // Same rule as the expression parser: `prev`, `sum`, … are special tokens, not variables.
+            let leftExpr = SpecialToken(rawValue: name.lowercased()).map(Expression.specialToken) ?? .variableRef(name)
             switch keyword {
             case .of:  return .dynamicPercentOf(leftExpr, expr)
             case .on:  return .dynamicPercentOn(leftExpr, expr)

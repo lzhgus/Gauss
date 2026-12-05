@@ -146,20 +146,17 @@ public struct Evaluator {
 
         // Dynamic percentage: variable-based (e.g., "tax on price" where tax = 8.5%)
         case .dynamicPercentOf(let pctExpr, let baseExpr):
-            let pctVal = evaluate(pctExpr, context: context)
-            let baseVal = evaluate(baseExpr, context: context)
+            let (pctVal, baseVal) = evaluatePercentAndBase(pctExpr, baseExpr, context: context)
             guard let pct = pctVal.numericValue, let base = baseVal.numericValue else { return .undefined }
             return preserveType(base * pct / 100.0, from: baseVal)
 
         case .dynamicPercentOn(let pctExpr, let baseExpr):
-            let pctVal = evaluate(pctExpr, context: context)
-            let baseVal = evaluate(baseExpr, context: context)
+            let (pctVal, baseVal) = evaluatePercentAndBase(pctExpr, baseExpr, context: context)
             guard let pct = pctVal.numericValue, let base = baseVal.numericValue else { return .undefined }
             return preserveType(base * (1 + pct / 100.0), from: baseVal)
 
         case .dynamicPercentOff(let pctExpr, let baseExpr):
-            let pctVal = evaluate(pctExpr, context: context)
-            let baseVal = evaluate(baseExpr, context: context)
+            let (pctVal, baseVal) = evaluatePercentAndBase(pctExpr, baseExpr, context: context)
             guard let pct = pctVal.numericValue, let base = baseVal.numericValue else { return .undefined }
             return preserveType(base * (1 - pct / 100.0), from: baseVal)
         }
@@ -423,6 +420,22 @@ public struct Evaluator {
         }
 
         return preserveType(result, from: base)
+    }
+
+    /// Evaluates the operands of `A of B` / `A on B` / `A off B`, returning (percentage, base).
+    /// The percentage may come first (`discount off total`) or last (`price off 10%`):
+    /// when only B is a percentage, B is the percentage and A the base.
+    private func evaluatePercentAndBase(_ aExpr: Expression, _ bExpr: Expression, context: Context) -> (Value, Value) {
+        let a = evaluate(aExpr, context: context)
+        let b = evaluate(bExpr, context: context)
+        switch (a, b) {
+        case (.percentage, _):
+            return (a, b)
+        case (_, .percentage):
+            return (b, a)
+        default:
+            return (a, b)
+        }
     }
 
     // MARK: - Type Preservation
