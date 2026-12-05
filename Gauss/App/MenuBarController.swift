@@ -1,7 +1,7 @@
 import Cocoa
 
 func debugLog(_ message: String) {
-    let logFile = NSHomeDirectory() + "/gauss-debug.log"
+    let logFile = NSHomeDirectory() + "/Library/Logs/Gauss.log"
     let line = "\(Date()): \(message)\n"
     if let handle = FileHandle(forWritingAtPath: logFile) {
         handle.seekToEndOfFile()
