@@ -74,9 +74,9 @@ public struct Evaluator {
         case .specialToken(let token):
             switch token {
             case .sum, .total:
-                return context.sum
+                return context.sum(convert: amount(of:in:))
             case .avg, .average:
-                return context.avg
+                return context.avg(convert: amount(of:in:))
             case .prev:
                 return context.prev ?? .undefined
             case .today:
@@ -198,10 +198,19 @@ public struct Evaluator {
         case (.number(let l), .currency(let r, let code)):
             return wrapResult(applyOp(l, op, r), asCurrency: code)
 
-        // unit op unit (same category)
-        case (.unit(let l, let lId, let lCat), .unit(let r, _, let rCat)):
+        // unit op unit (same category; different units: the right operand is converted into the left unit)
+        case (.unit(let l, let lId, let lCat), .unit(let r, let rId, let rCat)):
             if lCat == rCat {
-                return wrapResult(applyOp(l, op, r), asUnit: lId, category: lCat)
+                if lId == rId {
+                    return wrapResult(applyOp(l, op, r), asUnit: lId, category: lCat)
+                }
+                guard var converted = unitConverter.convert(r, fromUnitId: rId, toUnitId: lId) else { return .undefined }
+                // A temperature on the right is a difference ("20 °C + 5 K" is 25 °C), so the
+                // scale offset between the two units is dropped.
+                if lCat == "temperature", let zero = unitConverter.convert(0, fromUnitId: rId, toUnitId: lId) {
+                    converted -= zero
+                }
+                return wrapResult(applyOp(l, op, converted), asUnit: lId, category: lCat)
             }
             return wrapResult(applyOp(l, op, r))
 
@@ -544,6 +553,20 @@ public struct Evaluator {
 
         default:
             return .undefined
+        }
+    }
+
+    /// The amount of `value` in the currency or unit of `target`, for aggregating line results.
+    /// Returns nil when there is no exchange rate for either currency, a unit id is unknown,
+    /// or the two values are not both currencies or both units.
+    private func amount(of value: Value, in target: Value) -> Double? {
+        switch (value, target) {
+        case (.currency(let v, let from), .currency(_, let to)):
+            return from == to ? v : currencyConverter.convert(v, from: from, to: to)
+        case (.unit(let v, let from, _), .unit(_, let to, _)):
+            return from == to ? v : unitConverter.convert(v, fromUnitId: from, toUnitId: to)
+        default:
+            return nil
         }
     }
 
