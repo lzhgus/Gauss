@@ -183,12 +183,13 @@ public struct Evaluator {
         case (.number(let l), .number(let r)):
             return wrapResult(applyOp(l, op, r))
 
-        // currency op currency (same code)
+        // currency op currency (different codes: the right operand is converted into the left currency)
         case (.currency(let l, let lCode), .currency(let r, let rCode)):
             if lCode == rCode {
                 return wrapResult(applyOp(l, op, r), asCurrency: lCode)
             }
-            return wrapResult(applyOp(l, op, r), asCurrency: lCode)
+            guard let converted = currencyConverter.convert(r, from: rCode, to: lCode) else { return .undefined }
+            return wrapResult(applyOp(l, op, converted), asCurrency: lCode)
 
         // currency op number
         case (.currency(let l, let code), .number(let r)):
