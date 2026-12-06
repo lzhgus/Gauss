@@ -38,6 +38,55 @@ final class VariableTests: XCTestCase {
         XCTAssertEqual(results[2].value, .number(8))
     }
 
+    func testAssignmentWithConversion() {
+        // "x = 10 eur in usd" stores the converted amount in USD
+        engine.currencyConverter.updateRates(["USD": 1.0, "EUR": 0.9238])
+        let results = engine.evaluateDocument("x = 10 eur in usd\nx")
+        for result in results {
+            if case .currency(let amount, let code) = result.value {
+                XCTAssertEqual(code, "USD")
+                XCTAssertEqual(amount, 10 / 0.9238, accuracy: 0.0001)
+            } else {
+                XCTFail("Expected currency result, got \(result.value)")
+            }
+        }
+    }
+
+    func testCompoundAssignmentWithConversion() {
+        // "x += 10 eur in usd" adds the converted amount in USD
+        engine.currencyConverter.updateRates(["USD": 1.0, "EUR": 0.9238])
+        let results = engine.evaluateDocument("x = 0\nx += 10 eur in usd")
+        if case .currency(let amount, let code) = results[1].value {
+            XCTAssertEqual(code, "USD")
+            XCTAssertEqual(amount, 10 / 0.9238, accuracy: 0.0001)
+        } else {
+            XCTFail("Expected currency result, got \(results[1].value)")
+        }
+    }
+
+    func testAssignmentWithPercentOf() {
+        let results = engine.evaluateDocument("x = 20% of 150\nx")
+        XCTAssertEqual(results[0].value, .number(30))
+        XCTAssertEqual(results[1].value, .number(30))
+    }
+
+    func testChainedAssignment() {
+        let results = engine.evaluateDocument("x = y = 5\nx\ny")
+        XCTAssertEqual(results[1].value, .number(5))
+        XCTAssertEqual(results[2].value, .number(5))
+    }
+
+    func testAssignmentWithDateRange() {
+        let results = engine.evaluateDocument("x = today to tomorrow")
+        XCTAssertEqual(results[0].value, .dateDifference(0, 0, 1))
+    }
+
+    func testAssignmentWithPercentOff() {
+        let results = engine.evaluateDocument("price = 1200\nx = 10% off price\nx")
+        XCTAssertEqual(results[1].value, .number(1080))
+        XCTAssertEqual(results[2].formatted, "1,080")
+    }
+
     // MARK: - Compound Assignment
 
     func testCompoundAddition() {
