@@ -89,8 +89,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil
         )
 
-        // Show the calculator window
-        calculatorWindow.showWindow(nil)
+        // With the setting off the app starts silently in the menu bar and waits for the hotkey.
+        if Settings.shared.showWindowAtLaunch {
+            calculatorWindow.showWindow(nil)
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
