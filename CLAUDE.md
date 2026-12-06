@@ -40,7 +40,7 @@ The calculation engine, independent of AppKit/UI. Pipeline: **input → Tokenize
 - `Core/Context.swift` — Holds variables and per-line results for cross-line references
 - `Core/CompletionProvider.swift` — Autocomplete suggestions
 - `Types/Value.swift` — Result types: number, currency, date, color, percentage, etc.
-- `Converters/` — Unit, currency (frankfurter.app API), color (hex/rgb/hsl), base64, timestamp
+- `Converters/` — Unit, currency (rates fetched from open.er-api.com by the app's `CurrencyUpdater`), color (hex/rgb/hsl), base64, timestamp
 - `Resources/definitions/` — JSON data files for units, currencies, functions, operators, prefixes, scales
 - `Formatting/ValueFormatter.swift` — Formats `Value` for display
 
