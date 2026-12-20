@@ -159,21 +159,35 @@ final class DocumentController {
         }
     }
 
-    private func handleFilePresenterNotification(at changedURL: URL?) {
+    /// Validates that `id` is a safe single-component note identifier contained strictly inside `notesDir`.
+    func isValidNoteID(_ id: String) -> Bool {
+        guard !id.isEmpty,
+              !id.hasPrefix("."),
+              !id.contains("/"),
+              !id.contains("\\"),
+              !id.contains(".."),
+              !id.contains("\0") else {
+            return false
+        }
+        let candidate = notesDir.appendingPathComponent("\(id).gauss").standardizedFileURL
+        return candidate.deletingLastPathComponent() == notesDir.standardizedFileURL
+    }
+
+    func handleFilePresenterNotification(at changedURL: URL?) {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.externalChangeDebounceWorkItem?.cancel()
             let work = DispatchWorkItem { [weak self] in
                 guard let self else { return }
-                let activeURL = self.url(for: self.activeNoteID)
-                let diskContent = (try? String(contentsOf: activeURL, encoding: .utf8)) ?? ""
-                let recentlyWrote = Date().timeIntervalSince(self.lastInternalWriteDate) < 0.4
-                if recentlyWrote, self.lastWrittenContentByID[self.activeNoteID] == diskContent {
+                guard self.isValidNoteID(self.activeNoteID) else { return }
+                // Never overwrite unsaved in-flight user edits waiting in the debounce buffer
+                if self.pendingSave?.id == self.activeNoteID {
                     return
                 }
-                if let changedURL,
-                   changedURL.standardizedFileURL == activeURL.standardizedFileURL,
-                   self.lastWrittenContentByID[self.activeNoteID] == diskContent {
+                let activeURL = self.url(for: self.activeNoteID)
+                let diskContent = (try? String(contentsOf: activeURL, encoding: .utf8)) ?? ""
+                // Suppress echoes whenever disk matches the last known content for the active note
+                if diskContent == self.lastWrittenContentByID[self.activeNoteID] {
                     return
                 }
                 self.lastWrittenContentByID[self.activeNoteID] = diskContent
@@ -192,7 +206,7 @@ final class DocumentController {
             return nil
         }
         let id = fileURL.deletingPathExtension().lastPathComponent
-        return id.isEmpty ? nil : id
+        return isValidNoteID(id) ? id : nil
     }
 
     // MARK: - Migration
@@ -256,15 +270,19 @@ final class DocumentController {
     private func restoreOrInitializeActiveNote() {
         if let savedID = try? String(contentsOf: activeNoteFile, encoding: .utf8)
             .trimmingCharacters(in: .whitespacesAndNewlines),
-           !savedID.isEmpty,
+           isValidNoteID(savedID),
            FileManager.default.fileExists(atPath: url(for: savedID).path) {
             activeNoteID = savedID
+            let loaded = (try? String(contentsOf: url(for: savedID), encoding: .utf8)) ?? ""
+            lastWrittenContentByID[savedID] = loaded
             return
         }
 
         if let newest = listNotes().first {
             activeNoteID = newest.id
             persistActiveNoteID(newest.id)
+            let loaded = (try? String(contentsOf: url(for: newest.id), encoding: .utf8)) ?? ""
+            lastWrittenContentByID[newest.id] = loaded
         } else {
             let item = createNote()
             activeNoteID = item.id
@@ -304,12 +322,20 @@ final class DocumentController {
 
     /// Loads the content for `id` and marks it as the active note.
     func loadNote(id: String) -> String {
+        guard isValidNoteID(id) else {
+            if !isValidNoteID(activeNoteID) {
+                restoreOrInitializeActiveNote()
+            }
+            return ""
+        }
         flushPendingSave()
         let fileURL = url(for: id)
         if FileManager.default.fileExists(atPath: fileURL.path) {
             activeNoteID = id
             persistActiveNoteID(id)
-            return (try? String(contentsOf: fileURL, encoding: .utf8)) ?? ""
+            let loaded = (try? String(contentsOf: fileURL, encoding: .utf8)) ?? ""
+            lastWrittenContentByID[id] = loaded
+            return loaded
         }
         return ""
     }
@@ -336,7 +362,7 @@ final class DocumentController {
 
     /// Immediately saves `content` to the note identified by `id`.
     func save(content: String, for id: String) {
-        guard !id.isEmpty else { return }
+        guard isValidNoteID(id) else { return }
         let fileURL = url(for: id)
         lastInternalWriteDate = Date()
         lastWrittenContentByID[id] = content
@@ -346,12 +372,15 @@ final class DocumentController {
     /// Deletes the note with `id`. If it was the active note, switches to the newest
     /// remaining note or creates a fresh empty note.
     func deleteNote(id: String) {
+        guard isValidNoteID(id) else { return }
         if pendingSave?.id == id {
             saveTimer?.invalidate()
             saveTimer = nil
             pendingSave = nil
         }
 
+        lastInternalWriteDate = Date()
+        lastWrittenContentByID.removeValue(forKey: id)
         let fileURL = url(for: id)
         try? FileManager.default.removeItem(at: fileURL)
 
@@ -359,6 +388,8 @@ final class DocumentController {
             if let next = listNotes().first {
                 activeNoteID = next.id
                 persistActiveNoteID(next.id)
+                let loaded = (try? String(contentsOf: url(for: next.id), encoding: .utf8)) ?? ""
+                lastWrittenContentByID[next.id] = loaded
             } else {
                 _ = createNote()
             }
@@ -369,15 +400,20 @@ final class DocumentController {
 
     /// Loads the currently active note's content.
     func loadCurrent() -> String {
-        if activeNoteID.isEmpty {
+        if !isValidNoteID(activeNoteID) {
             restoreOrInitializeActiveNote()
         }
         let fileURL = url(for: activeNoteID)
-        return (try? String(contentsOf: fileURL, encoding: .utf8)) ?? ""
+        let loaded = (try? String(contentsOf: fileURL, encoding: .utf8)) ?? ""
+        lastWrittenContentByID[activeNoteID] = loaded
+        return loaded
     }
 
     /// Schedules a debounced save for the currently active note.
     func scheduleSave(content: String) {
+        if !isValidNoteID(activeNoteID) {
+            restoreOrInitializeActiveNote()
+        }
         let targetID = activeNoteID
         pendingSave = (id: targetID, content: content)
         saveTimer?.invalidate()
@@ -388,6 +424,13 @@ final class DocumentController {
                 self.pendingSave = nil
             }
         }
+    }
+
+    /// Cancels any pending debounced save without writing stale content to disk.
+    func cancelPendingSave() {
+        saveTimer?.invalidate()
+        saveTimer = nil
+        pendingSave = nil
     }
 
     /// Flushes any pending debounced save immediately.
@@ -402,9 +445,10 @@ final class DocumentController {
 
     /// Saves `content` immediately to the currently active note.
     func save(content: String) {
-        saveTimer?.invalidate()
-        saveTimer = nil
-        pendingSave = nil
+        cancelPendingSave()
+        if !isValidNoteID(activeNoteID) {
+            restoreOrInitializeActiveNote()
+        }
         save(content: content, for: activeNoteID)
     }
 
@@ -441,7 +485,7 @@ final class DocumentController {
 
     private func makeNoteItem(from fileURL: URL) -> NoteItem? {
         let id = fileURL.deletingPathExtension().lastPathComponent
-        guard !id.isEmpty else { return nil }
+        guard isValidNoteID(id) else { return nil }
         let content = (try? String(contentsOf: fileURL, encoding: .utf8)) ?? ""
         let modDate = (try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
         return NoteItem(

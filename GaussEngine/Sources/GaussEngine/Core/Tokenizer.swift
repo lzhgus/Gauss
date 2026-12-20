@@ -432,6 +432,11 @@ public struct Tokenizer {
                 results.append((.rightParen, makeRange(tokenStart, idx)))
                 continue
             }
+            if sc.value == UInt32(UnicodeScalar(",").value) {
+                idx += 1
+                results.append((.comma, makeRange(tokenStart, idx)))
+                continue
+            }
 
             // Unicode arithmetic operators: × (U+00D7), ÷ (U+00F7), − (U+2212)
             if sc.value == 0x00D7 {
@@ -734,7 +739,7 @@ public struct Tokenizer {
                 peek += 1
             }
             let next = String(String.UnicodeScalarView(scalars[start..<peek]))
-            if keywordFor(next) != nil { break }
+            if let kw = keywordFor(next), kw != .in { break }
             words.append(next)
             ends.append(peek)
         }

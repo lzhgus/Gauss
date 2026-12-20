@@ -361,4 +361,174 @@ final class AppTests: XCTestCase {
         controller.calcTextView.layoutManager?.ensureLayout(for: controller.calcTextView.textContainer!)
         wait(for: [callbackFired], timeout: 1.0)
     }
+
+    // MARK: - PR #20 Must-Fix Regression Tests
+
+    func testAsyncEvaluationCancelledOnCreateNewNoteAndClearDocument() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("GaussAsyncRaceTest-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let engine = try GaussEngine()
+        let docController = DocumentController(baseDirectory: tempDir)
+        defer { docController.stopFilePresenter() }
+        let controller = CalculatorWindowController(engine: engine, documentController: docController)
+
+        let largeDoc = (["staleVar = 999"] + (1...95).map { "\($0)" }).joined(separator: "\n")
+
+        // 1. Trigger async evaluation (>80 lines), then immediately switch via createNewNote()
+        controller.calcTextView.string = largeDoc
+        controller.calcTextView.didChangeText()
+        controller.createNewNote()
+
+        let settledAfterNew = expectation(description: "Stale async evaluation must not populate new note")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            XCTAssertEqual(controller.calcTextView.string, "")
+            XCTAssertEqual(controller.totalBar.currentTotalText, "")
+            XCTAssertTrue(controller.calcTextView.documentVariables.isEmpty)
+            settledAfterNew.fulfill()
+        }
+        wait(for: [settledAfterNew], timeout: 1.0)
+
+        // 2. Trigger async evaluation (>80 lines), then immediately clearDocument()
+        controller.calcTextView.string = largeDoc
+        controller.calcTextView.didChangeText()
+        controller.clearDocument()
+
+        let settledAfterClear = expectation(description: "Stale async evaluation must not populate cleared note")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            XCTAssertEqual(controller.calcTextView.string, "")
+            XCTAssertEqual(controller.totalBar.currentTotalText, "")
+            XCTAssertTrue(controller.calcTextView.documentVariables.isEmpty)
+            settledAfterClear.fulfill()
+        }
+        wait(for: [settledAfterClear], timeout: 1.0)
+    }
+
+    func testFilePresenterSuppressesSelfEchoAndProtectsUnsavedEdits() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("GaussFilePresenterTest-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let docController = DocumentController(baseDirectory: tempDir)
+        defer { docController.stopFilePresenter() }
+        let note = docController.createNote(initialContent: "10 + 20")
+        _ = docController.loadCurrent()
+
+        var externalCallbacks = 0
+        docController.onExternalChange = { externalCallbacks += 1 }
+
+        // 1. Directory-level notification (changedURL == nil) when disk matches loaded content must be suppressed
+        docController.handleFilePresenterNotification(at: nil)
+        let echoWait = expectation(description: "Self/unchanged echo suppressed")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            XCTAssertEqual(externalCallbacks, 0, "Unchanged disk content must not trigger external reload")
+            echoWait.fulfill()
+        }
+        wait(for: [echoWait], timeout: 1.0)
+
+        // 2. Unsaved pending debounced edit must not be overwritten by external presenter notification
+        docController.scheduleSave(content: "unsaved typing 1 + 2")
+        try "99 + 1".write(to: note.url, atomically: true, encoding: .utf8)
+        docController.handleFilePresenterNotification(at: note.url)
+        let pendingWait = expectation(description: "Pending save protects in-flight user edits")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            XCTAssertEqual(externalCallbacks, 0, "External notification must not fire while pendingSave is active")
+            pendingWait.fulfill()
+        }
+        wait(for: [pendingWait], timeout: 1.0)
+
+        // 3. Once pending save is cleared and disk genuinely differs, external change triggers callback
+        docController.cancelPendingSave()
+        try "500 + 500".write(to: note.url, atomically: true, encoding: .utf8)
+        docController.handleFilePresenterNotification(at: note.url)
+        let realExternalWait = expectation(description: "Genuine external edit triggers callback")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            XCTAssertEqual(externalCallbacks, 1)
+            realExternalWait.fulfill()
+        }
+        wait(for: [realExternalWait], timeout: 1.0)
+
+        // 4. reloadActiveNoteFromDisk cancels stale pendingSave so old timer cannot overwrite disk later
+        let engine = try GaussEngine()
+        let windowController = CalculatorWindowController(engine: engine, documentController: docController)
+        docController.scheduleSave(content: "stale debounce text")
+        try "777 + 223".write(to: note.url, atomically: true, encoding: .utf8)
+        windowController.reloadActiveNoteFromDisk()
+        XCTAssertEqual(windowController.calcTextView.string, "777 + 223")
+
+        let afterTimerWindow = expectation(description: "Cancelled saveTimer must not overwrite accepted external content")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) {
+            let diskNow = (try? String(contentsOf: note.url, encoding: .utf8)) ?? ""
+            XCTAssertEqual(diskNow, "777 + 223")
+            afterTimerWindow.fulfill()
+        }
+        wait(for: [afterTimerWindow], timeout: 1.5)
+    }
+
+    func testActiveNotePathTraversalProtection() throws {
+        let fm = FileManager.default
+        let rootDir = fm.temporaryDirectory.appendingPathComponent("GaussTraversalTest-\(UUID().uuidString)")
+        let baseDir = rootDir.appendingPathComponent("AppSupport")
+        let notesDir = baseDir.appendingPathComponent("notes")
+        try fm.createDirectory(at: notesDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: rootDir) }
+
+        // Place a sentinel file outside notesDir and poison .active_note with a traversal payload
+        let outsideFile = baseDir.appendingPathComponent("outside.gauss")
+        try "SECRET_OUTSIDE".write(to: outsideFile, atomically: true, encoding: .utf8)
+        try "../outside".write(to: notesDir.appendingPathComponent(".active_note"), atomically: true, encoding: .utf8)
+        try "v1".write(to: notesDir.appendingPathComponent(".migrated_v1"), atomically: true, encoding: .utf8)
+
+        let controller = DocumentController(baseDirectory: baseDir)
+        defer { controller.stopFilePresenter() }
+
+        // Invalid IDs rejected by validator
+        for badID in ["", ".", "..", ".hidden", "../outside", "a/b", "a\\b", "bad\0id"] {
+            XCTAssertFalse(controller.isValidNoteID(badID), "Expected '\(badID)' to be rejected")
+        }
+        XCTAssertTrue(controller.isValidNoteID(UUID().uuidString))
+
+        // Initialization must recover safely to a valid note inside notesDir
+        XCTAssertTrue(controller.isValidNoteID(controller.activeNoteID))
+        XCTAssertNotEqual(controller.loadCurrent(), "SECRET_OUTSIDE")
+
+        // Traversal attempts through loadNote / save / deleteNote must all be blocked
+        let activeBefore = controller.activeNoteID
+        XCTAssertEqual(controller.loadNote(id: "../outside"), "")
+        XCTAssertEqual(controller.activeNoteID, activeBefore)
+
+        controller.save(content: "OVERWRITTEN", for: "../outside")
+        XCTAssertEqual(try String(contentsOf: outsideFile, encoding: .utf8), "SECRET_OUTSIDE")
+
+        controller.deleteNote(id: "../outside")
+        XCTAssertTrue(fm.fileExists(atPath: outsideFile.path))
+        XCTAssertEqual(try String(contentsOf: outsideFile, encoding: .utf8), "SECRET_OUTSIDE")
+    }
+
+    func testCalcTextViewGhostSuggestionSafeWithEmojiAndUnicode() throws {
+        let engine = try GaussEngine()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 200),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let textView = CalcTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 200))
+        textView.completionProvider = engine.completionProvider
+        window.contentView?.addSubview(textView)
+
+        // Cursor immediately after Emoji UTF-16 surrogate pair must not crash updateGhostSuggestion
+        let emojiText = "🏠🍎"
+        textView.string = emojiText
+        textView.setSelectedRange(NSRange(location: (emojiText as NSString).length, length: 0))
+        textView.didChangeText()
+
+        // Partial word directly following an Emoji must also work safely
+        let mixedText = "🚀sq"
+        textView.string = mixedText
+        textView.setSelectedRange(NSRange(location: (mixedText as NSString).length, length: 0))
+        textView.didChangeText()
+        XCTAssertEqual(textView.string, mixedText)
+    }
 }

@@ -99,19 +99,19 @@ final class P0UpgradeTests: XCTestCase {
 
         XCTAssertEqual(
             tokenizer.tokenize("pow(2, 3)"),
-            [.identifier("pow"), .leftParen, .number(2), .number(3), .rightParen]
+            [.identifier("pow"), .leftParen, .number(2), .comma, .number(3), .rightParen]
         )
         XCTAssertEqual(
             tokenizer.tokenize("root(2,16)"),
-            [.identifier("root"), .leftParen, .number(2), .number(16), .rightParen]
+            [.identifier("root"), .leftParen, .number(2), .comma, .number(16), .rightParen]
         )
         XCTAssertEqual(engine.evaluateLine("root(2, 16)").value, .number(4))
         XCTAssertEqual(engine.evaluateLine("root(2,16)").value, .number(4))
 
         // Invalid thousands groupings must not be merged
-        XCTAssertEqual(tokenizer.tokenize("1,23"), [.number(1), .number(23)])
-        XCTAssertEqual(tokenizer.tokenize("1,2345"), [.number(1), .number(2345)])
-        XCTAssertEqual(tokenizer.tokenize("1234,567"), [.number(1234), .number(567)])
+        XCTAssertEqual(tokenizer.tokenize("1,23"), [.number(1), .comma, .number(23)])
+        XCTAssertEqual(tokenizer.tokenize("1,2345"), [.number(1), .comma, .number(2345)])
+        XCTAssertEqual(tokenizer.tokenize("1234,567"), [.number(1234), .comma, .number(567)])
     }
 
     // MARK: - P0-1.3 CurrencyConverter Thread Safety

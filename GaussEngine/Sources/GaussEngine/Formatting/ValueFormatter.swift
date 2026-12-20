@@ -156,66 +156,91 @@ public struct ValueFormatter {
         return unitId
     }
 
-    private func formatLosslessNumber(_ n: Double) -> String {
-        guard n.isFinite else { return n.sign == .minus ? "-∞" : "∞" }
-        if n == n.rounded() && abs(n) < 1e15 {
-            return String(Int64(n))
+    private func normalizeNegativeZero(_ formatted: String) -> String {
+        guard formatted.hasPrefix("-") else { return formatted }
+        let body = formatted.dropFirst()
+        guard !body.isEmpty,
+              body.contains("0"),
+              body.allSatisfy({ $0 == "0" || $0 == "." || $0 == "," }) else {
+            return formatted
         }
-        return FormatterCache.shared.formatPlainNumber(NSNumber(value: n), maxFractionDigits: 12) ?? String(n)
+        return String(body)
+    }
+
+    private func formatLosslessNumber(_ n: Double) -> String {
+        guard !n.isNaN else { return "" }
+        guard n.isFinite else { return n.sign == .minus ? "-∞" : "∞" }
+        let normalized = n == 0 ? 0.0 : n
+        if normalized == normalized.rounded() && abs(normalized) < 1e15 {
+            return String(Int64(normalized))
+        }
+        let raw = FormatterCache.shared.formatPlainNumber(NSNumber(value: normalized), maxFractionDigits: 12) ?? String(normalized)
+        return normalizeNegativeZero(raw)
     }
 
     // MARK: - Number Formatting
 
     private func formatNumber(_ n: Double) -> String {
-        if n == n.rounded() && abs(n) < 1e15 {
+        guard !n.isNaN else { return "" }
+        guard n.isFinite else { return n.sign == .minus ? "-∞" : "∞" }
+        let normalized = n == 0 ? 0.0 : n
+        if normalized == normalized.rounded() && abs(normalized) < 1e15 {
             // Integer — no decimal point
-            return FormatterCache.shared.formatNumber(
-                NSNumber(value: n),
+            let raw = FormatterCache.shared.formatNumber(
+                NSNumber(value: normalized),
                 minFractionDigits: 0,
                 maxFractionDigits: 0
-            ) ?? String(Int(n))
+            ) ?? String(Int(normalized))
+            return normalizeNegativeZero(raw)
         }
         // Decimal — up to maxDecimalPlaces digits, trim trailing zeros
-        return FormatterCache.shared.formatNumber(
-            NSNumber(value: n),
+        let raw = FormatterCache.shared.formatNumber(
+            NSNumber(value: normalized),
             minFractionDigits: 0,
             maxFractionDigits: maxDecimalPlaces
-        ) ?? String(n)
+        ) ?? String(normalized)
+        return normalizeNegativeZero(raw)
     }
 
     // MARK: - Currency Formatting
 
     private func formatCurrency(_ amount: Double, code: String) -> String {
+        guard !amount.isNaN else { return "" }
+        guard amount.isFinite else { return amount.sign == .minus ? "-∞" : "∞" }
+        let normalizedAmount = amount == 0 ? 0.0 : amount
+
         let currencyDef = definitions?.currencyByCode[code.uppercased()]
         let symbol = currencyDef?.symbol ?? currencySymbol(for: code)
         let isSuffix = currencyDef?.symbolPosition == "suffix"
         let maxDigits = max(0, maxDecimalPlaces)
 
         if isSuffix {
-            if amount == amount.rounded() && abs(amount) < 1e15 {
-                return "\(formatWithCommas(Int(amount))) \(symbol)"
+            if normalizedAmount == normalizedAmount.rounded() && abs(normalizedAmount) < 1e15 {
+                return "\(formatWithCommas(Int(normalizedAmount))) \(symbol)"
             }
-            let effectiveMax = (amount != 0 && abs(amount) < 0.01) ? max(maxDigits, 6) : maxDigits
-            let formatted = FormatterCache.shared.formatNumber(
-                NSNumber(value: amount),
+            let effectiveMax = (normalizedAmount != 0 && abs(normalizedAmount) < 0.01) ? max(maxDigits, 6) : maxDigits
+            let raw = FormatterCache.shared.formatNumber(
+                NSNumber(value: normalizedAmount),
                 minFractionDigits: 0,
                 maxFractionDigits: effectiveMax
-            ) ?? String(amount)
+            ) ?? String(normalizedAmount)
+            let formatted = normalizeNegativeZero(raw)
             return "\(formatted) \(symbol)"
         }
 
-        if amount == amount.rounded() && abs(amount) < 1e15 {
+        if normalizedAmount == normalizedAmount.rounded() && abs(normalizedAmount) < 1e15 {
             // Integer amount — no decimals (strip .00)
-            return "\(symbol)\(formatWithCommas(Int(amount)))"
+            return "\(symbol)\(formatWithCommas(Int(normalizedAmount)))"
         }
         // Respect maxDecimalPlaces while keeping fiat-friendly trailing zeros up to 2 digits
         // (e.g., $7.30 stays $7.30 even at precision 4, while $0.0067 keeps 4 decimal places).
         let minDigits = min(2, maxDigits)
-        let formatted = FormatterCache.shared.formatNumber(
-            NSNumber(value: amount),
+        let raw = FormatterCache.shared.formatNumber(
+            NSNumber(value: normalizedAmount),
             minFractionDigits: minDigits,
             maxFractionDigits: maxDigits
-        ) ?? String(amount)
+        ) ?? String(normalizedAmount)
+        let formatted = normalizeNegativeZero(raw)
         let result = "\(symbol)\(formatted)"
         // Strip all-zero fractional suffix after rounding (e.g., 7.001 → $7, 7.04 at precision 1 → $7)
         if minDigits > 0 {

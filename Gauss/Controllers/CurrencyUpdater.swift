@@ -57,6 +57,10 @@ final class CurrencyUpdater {
         }
     }
 
+    deinit {
+        updateTimer?.invalidate()
+    }
+
     func fetchRates() {
         fetchFiatRates()
         fetchCryptoRates()

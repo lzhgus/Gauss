@@ -437,6 +437,7 @@ final class CalculatorWindowController: NSWindowController {
     }
 
     func createNewNote() {
+        cancelPendingAsyncEvaluation()
         documentController.flushPendingSave()
         _ = documentController.createNote(initialContent: "")
         engine.context.reset()
@@ -471,6 +472,7 @@ final class CalculatorWindowController: NSWindowController {
 
     /// Creates a new note initialized with `content` and evaluates it immediately.
     func openNoteWithContent(_ content: String) {
+        cancelPendingAsyncEvaluation()
         documentController.flushPendingSave()
         _ = documentController.createNote(initialContent: content)
         calcTextView.string = content
@@ -501,6 +503,8 @@ final class CalculatorWindowController: NSWindowController {
         guard let textView = calcTextView else { return }
         let diskContent = documentController.loadCurrent()
         guard diskContent != textView.string else { return }
+        cancelPendingAsyncEvaluation()
+        documentController.cancelPendingSave()
         let previousSelection = textView.selectedRange()
         textView.string = diskContent
         let maxLen = (diskContent as NSString).length
@@ -510,6 +514,8 @@ final class CalculatorWindowController: NSWindowController {
     }
 
     func selectNote(id: String) {
+        guard documentController.isValidNoteID(id) else { return }
+        cancelPendingAsyncEvaluation()
         let content = documentController.loadNote(id: id)
         calcTextView.string = content
         evaluateAndRefresh(content, save: false)
@@ -520,6 +526,7 @@ final class CalculatorWindowController: NSWindowController {
         let wasActive = (documentController.activeNoteID == id)
         documentController.deleteNote(id: id)
         if wasActive {
+            cancelPendingAsyncEvaluation()
             let content = documentController.loadCurrent()
             calcTextView.string = content
             evaluateAndRefresh(content, save: false)
@@ -572,16 +579,21 @@ final class CalculatorWindowController: NSWindowController {
         }
     }
 
+    private func cancelPendingAsyncEvaluation() {
+        asyncDebounceWorkItem?.cancel()
+        asyncDebounceWorkItem = nil
+        evaluationGeneration += 1
+    }
+
     private func evaluateLargeDocumentAsync(_ text: String, save: Bool) {
         guard !isEvaluating else { return }
         if save {
             documentController.scheduleSave(content: text)
         }
-        evaluationGeneration += 1
+        cancelPendingAsyncEvaluation()
         let generation = evaluationGeneration
         let snapshotFormatter = engine.formatter
 
-        asyncDebounceWorkItem?.cancel()
         let workItem = DispatchWorkItem { [weak self] in
             guard let self else { return }
             let snapshot = self.engine.evaluateSnapshot(text, formatter: snapshotFormatter)
@@ -606,8 +618,7 @@ final class CalculatorWindowController: NSWindowController {
 
     private func evaluateAndRefresh(_ text: String, save: Bool) {
         guard !isEvaluating else { return } // prevent reentrancy from syntax highlighting
-        asyncDebounceWorkItem?.cancel()
-        evaluationGeneration += 1
+        cancelPendingAsyncEvaluation()
         isEvaluating = true
         defer { isEvaluating = false }
 
@@ -676,6 +687,7 @@ final class CalculatorWindowController: NSWindowController {
     }
 
     func clearDocument() {
+        cancelPendingAsyncEvaluation()
         _ = documentController.archiveAndClear()
         engine.context.reset()
         calcTextView.string = ""

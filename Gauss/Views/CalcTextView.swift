@@ -173,9 +173,11 @@ final class CalcTextView: NSTextView {
         var wordStart = cursorPos
         while wordStart > 0 {
             let charIndex = wordStart - 1
-            // Stop at line boundaries
-            if text.character(at: charIndex) == 0x0A { break }
-            let ch = Character(UnicodeScalar(text.character(at: charIndex))!)
+            let codeUnit = text.character(at: charIndex)
+            // Stop at line boundaries or UTF-16 surrogates (e.g. Emoji)
+            if codeUnit == 0x0A { break }
+            guard let scalar = UnicodeScalar(codeUnit) else { break }
+            let ch = Character(scalar)
             if ch.isLetter || ch.isNumber { wordStart -= 1 } else { break }
         }
 
@@ -322,7 +324,7 @@ final class CalcTextView: NSTextView {
         if shouldChangeText(in: insertRange, replacementString: suggestion) {
             textStorage?.replaceCharacters(in: insertRange, with: suggestion)
             didChangeText()
-            setSelectedRange(NSRange(location: cursorPos + suggestion.count, length: 0))
+            setSelectedRange(NSRange(location: cursorPos + (suggestion as NSString).length, length: 0))
         }
 
         clearGhost()

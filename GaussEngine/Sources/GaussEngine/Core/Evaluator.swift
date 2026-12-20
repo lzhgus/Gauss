@@ -119,7 +119,9 @@ public struct Evaluator {
 
         case .arithmetic(let left, let op, let right):
             let l = evaluate(left, context: context)
+            if l == .circular { return .circular }
             let r = evaluate(right, context: context)
+            if r == .circular { return .circular }
             return evaluateArithmetic(l, op, r, context: context)
 
         case .unaryMinus(let expr):
@@ -159,9 +161,14 @@ public struct Evaluator {
             return .undefined
 
         case .functionCall(let name, let args):
-            let evaluatedArgs = args.map { evaluate($0, context: context) }
-            if evaluatedArgs.contains(.circular) {
-                return .circular
+            var evaluatedArgs: [Value] = []
+            evaluatedArgs.reserveCapacity(args.count)
+            for arg in args {
+                let val = evaluate(arg, context: context)
+                if val == .circular {
+                    return .circular
+                }
+                evaluatedArgs.append(val)
             }
             if let userFn = context.getFunction(name) {
                 return evaluateUserFunction(userFn, args: evaluatedArgs, context: context)
@@ -238,26 +245,35 @@ public struct Evaluator {
         case .whatPercentOf(let xExpr, let yExpr):
             // X is what % of Y / X as [a] % of Y -> (X / Y) * 100
             let xVal = evaluate(xExpr, context: context)
+            if xVal == .circular { return .circular }
             let yVal = evaluate(yExpr, context: context)
-            if xVal == .circular || yVal == .circular { return .circular }
+            if yVal == .circular { return .circular }
             guard let (x, y) = comparablePair(xVal, yVal), y != 0 else { return .undefined }
-            return .percentage(DecimalMath.multiply(DecimalMath.divide(x, y), 100.0))
+            let pct = DecimalMath.multiply(DecimalMath.divide(x, y), 100.0)
+            guard !pct.isNaN else { return .undefined }
+            return .percentage(pct == 0 ? 0.0 : pct)
 
         case .asPercentOn(let aExpr, let bExpr):
             // A as [a] % on B -> ((A - B) / B) * 100
             let aVal = evaluate(aExpr, context: context)
+            if aVal == .circular { return .circular }
             let bVal = evaluate(bExpr, context: context)
-            if aVal == .circular || bVal == .circular { return .circular }
+            if bVal == .circular { return .circular }
             guard let (a, b) = comparablePair(aVal, bVal), b != 0 else { return .undefined }
-            return .percentage(DecimalMath.multiply(DecimalMath.divide(DecimalMath.subtract(a, b), b), 100.0))
+            let pct = DecimalMath.multiply(DecimalMath.divide(DecimalMath.subtract(a, b), b), 100.0)
+            guard !pct.isNaN else { return .undefined }
+            return .percentage(pct == 0 ? 0.0 : pct)
 
         case .asPercentOff(let aExpr, let bExpr):
             // A as [a] % off B -> ((B - A) / B) * 100
             let aVal = evaluate(aExpr, context: context)
+            if aVal == .circular { return .circular }
             let bVal = evaluate(bExpr, context: context)
-            if aVal == .circular || bVal == .circular { return .circular }
+            if bVal == .circular { return .circular }
             guard let (a, b) = comparablePair(aVal, bVal), b != 0 else { return .undefined }
-            return .percentage(DecimalMath.multiply(DecimalMath.divide(DecimalMath.subtract(b, a), b), 100.0))
+            let pct = DecimalMath.multiply(DecimalMath.divide(DecimalMath.subtract(b, a), b), 100.0)
+            guard !pct.isNaN else { return .undefined }
+            return .percentage(pct == 0 ? 0.0 : pct)
 
         case .isPercentOffWhat(let resultExpr, let pct):
             // X is Y% off what -> X / (1 - Y/100)
@@ -271,30 +287,38 @@ public struct Evaluator {
 
         case .randomBetween(let lowExpr, let highExpr):
             let lowVal = evaluate(lowExpr, context: context)
+            if lowVal == .circular { return .circular }
             let highVal = evaluate(highExpr, context: context)
-            guard let low = lowVal.numericValue, let high = highVal.numericValue else { return .undefined }
-            let lo = Int(min(low, high))
-            let hi = Int(max(low, high))
-            guard lo <= hi else { return .undefined }
+            if highVal == .circular { return .circular }
+            guard let low = lowVal.numericValue, let high = highVal.numericValue,
+                  let lo = safeInt(from: min(low, high)),
+                  let hi = safeInt(from: max(low, high)),
+                  lo <= hi else { return .undefined }
             return .number(Double(Int.random(in: lo...hi)))
 
         case .midpointBetween(let aExpr, let bExpr):
             let aVal = evaluate(aExpr, context: context)
+            if aVal == .circular { return .circular }
             let bVal = evaluate(bExpr, context: context)
+            if bVal == .circular { return .circular }
             guard let a = aVal.numericValue, let b = bVal.numericValue else { return .undefined }
             let result = (a + b) / 2.0
             return preserveType(result, from: aVal)
 
         case .dateRange(let startExpr, let endExpr):
             let startVal = evaluate(startExpr, context: context)
+            if startVal == .circular { return .circular }
             let endVal = evaluate(endExpr, context: context)
+            if endVal == .circular { return .circular }
             guard case .date(let startDate) = startVal,
                   case .date(let endDate) = endVal else { return .undefined }
             return computeDateDifference(from: startDate, to: endDate)
 
         case .unitBetweenDates(let unitName, let aExpr, let bExpr):
             let aVal = evaluate(aExpr, context: context)
+            if aVal == .circular { return .circular }
             let bVal = evaluate(bExpr, context: context)
+            if bVal == .circular { return .circular }
             guard case .date(let dateA) = aVal,
                   case .date(let dateB) = bVal else { return .undefined }
             return computeUnitBetween(unitName: unitName, from: dateA, to: dateB)
@@ -409,10 +433,11 @@ public struct Evaluator {
         case (.date(let d), .unit(let v, let unitId, let cat)) where cat == "time":
             // Special handling for workdays (skip weekends)
             if unitId == "workday" {
+                guard let days = safeInt(from: v), abs(days) <= 1_000_000 else { return .undefined }
                 if op == .add {
-                    return .date(addWorkdays(Int(v), to: d))
+                    return .date(addWorkdays(days, to: d))
                 } else if op == .subtract {
-                    return .date(addWorkdays(-Int(v), to: d))
+                    return .date(addWorkdays(-days, to: d))
                 }
                 return .undefined
             }
@@ -457,23 +482,33 @@ public struct Evaluator {
         }
     }
 
-    /// Wrap a Double result, converting infinity to .infinity(Bool).
+    /// Safely converts a finite `Double` within `Int` bounds (truncating toward zero),
+    /// returning `nil` for `NaN`, `±∞`, or out-of-range values to prevent Swift runtime traps.
+    private func safeInt(from value: Double) -> Int? {
+        guard value.isFinite else { return nil }
+        return Int(exactly: value.rounded(.towardZero))
+    }
+
+    /// Wrap a Double result, mapping NaN to .undefined, infinity to .infinity(Bool), and -0.0 to 0.0.
     private func wrapResult(_ result: Double) -> Value {
+        if result.isNaN { return .undefined }
         if result == .infinity { return .infinity(false) }
         if result == -.infinity { return .infinity(true) }
-        return .number(result)
+        return .number(result == 0 ? 0.0 : result)
     }
 
     private func wrapResult(_ result: Double, asCurrency code: String) -> Value {
+        if result.isNaN { return .undefined }
         if result == .infinity { return .infinity(false) }
         if result == -.infinity { return .infinity(true) }
-        return .currency(result, code)
+        return .currency(result == 0 ? 0.0 : result, code)
     }
 
     private func wrapResult(_ result: Double, asUnit id: String, category: String) -> Value {
+        if result.isNaN { return .undefined }
         if result == .infinity { return .infinity(false) }
         if result == -.infinity { return .infinity(true) }
-        return .unit(result, id, category)
+        return .unit(result == 0 ? 0.0 : result, id, category)
     }
 
     /// Apply percentage in arithmetic context using exact Decimal math:
@@ -518,15 +553,20 @@ public struct Evaluator {
             guard r != 0 else { return .nan }
             return l.truncatingRemainder(dividingBy: r)
         case .band:
-            return Double(Int(l) & Int(r))
+            guard let il = safeInt(from: l), let ir = safeInt(from: r) else { return .nan }
+            return Double(il & ir)
         case .bor:
-            return Double(Int(l) | Int(r))
+            guard let il = safeInt(from: l), let ir = safeInt(from: r) else { return .nan }
+            return Double(il | ir)
         case .bxor:
-            return Double(Int(l) ^ Int(r))
+            guard let il = safeInt(from: l), let ir = safeInt(from: r) else { return .nan }
+            return Double(il ^ ir)
         case .lshift:
-            return Double(Int(l) << Int(r))
+            guard let il = safeInt(from: l), let ir = safeInt(from: r) else { return .nan }
+            return Double(il << ir)
         case .rshift:
-            return Double(Int(l) >> Int(r))
+            guard let il = safeInt(from: l), let ir = safeInt(from: r) else { return .nan }
+            return Double(il >> ir)
         }
     }
 
@@ -551,17 +591,21 @@ public struct Evaluator {
 
     // MARK: - Negation
 
-    /// Negate a value.
+    /// Negate a value, normalizing -0.0 to 0.0.
     private func negateValue(_ val: Value) -> Value {
         switch val {
         case .number(let v):
-            return .number(-v)
+            let neg = -v
+            return .number(neg == 0 ? 0.0 : neg)
         case .currency(let v, let code):
-            return .currency(-v, code)
+            let neg = -v
+            return .currency(neg == 0 ? 0.0 : neg, code)
         case .unit(let v, let id, let cat):
-            return .unit(-v, id, cat)
+            let neg = -v
+            return .unit(neg == 0 ? 0.0 : neg, id, cat)
         case .percentage(let v):
-            return .percentage(-v)
+            let neg = -v
+            return .percentage(neg == 0 ? 0.0 : neg)
         case .infinity(let isNeg):
             return .infinity(!isNeg)
         default:
@@ -601,7 +645,9 @@ public struct Evaluator {
     /// when only B is a percentage, B is the percentage and A the base.
     private func evaluatePercentAndBase(_ aExpr: Expression, _ bExpr: Expression, context: Context) -> (Value, Value) {
         let a = evaluate(aExpr, context: context)
+        if a == .circular { return (.circular, .undefined) }
         let b = evaluate(bExpr, context: context)
+        if b == .circular { return (.circular, .undefined) }
         switch (a, b) {
         case (.percentage, _):
             return (a, b)
@@ -616,13 +662,17 @@ public struct Evaluator {
 
     /// Creates a new Value with the given numeric result, preserving the type of the source.
     private func preserveType(_ result: Double, from source: Value) -> Value {
+        if result.isNaN { return .undefined }
+        if result == .infinity { return .infinity(false) }
+        if result == -.infinity { return .infinity(true) }
+        let normalized = result == 0 ? 0.0 : result
         switch source {
         case .currency(_, let code):
-            return .currency(result, code)
+            return .currency(normalized, code)
         case .unit(_, let id, let cat):
-            return .unit(result, id, cat)
+            return .unit(normalized, id, cat)
         default:
-            return .number(result)
+            return .number(normalized)
         }
     }
 
@@ -850,7 +900,8 @@ public struct Evaluator {
 
     /// Evaluate an inline user-defined function with isolated parameter scope and recursion guard.
     private func evaluateUserFunction(_ fn: UserFunction, args: [Value], context: Context) -> Value {
-        guard context.callDepth < Self.maxFunctionCallDepth else {
+        guard context.callDepth < Self.maxFunctionCallDepth,
+              context.consumeFunctionCallBudget() else {
             return .circular
         }
         guard args.count == fn.parameters.count else {
@@ -874,59 +925,62 @@ public struct Evaluator {
         switch lowerName {
         // Trigonometric
         case "sin":
-            return .number(sin(x))
+            return wrapResult(sin(x))
         case "cos":
-            return .number(cos(x))
+            return wrapResult(cos(x))
         case "tan":
-            return .number(tan(x))
+            return wrapResult(tan(x))
         case "asin":
-            return .number(asin(x))
+            return wrapResult(asin(x))
         case "acos":
-            return .number(acos(x))
+            return wrapResult(acos(x))
         case "atan":
-            return .number(atan(x))
+            return wrapResult(atan(x))
 
         // Hyperbolic
         case "sinh":
-            return .number(sinh(x))
+            return wrapResult(sinh(x))
         case "cosh":
-            return .number(cosh(x))
+            return wrapResult(cosh(x))
         case "tanh":
-            return .number(tanh(x))
+            return wrapResult(tanh(x))
 
         // Root
         case "sqrt":
-            return .number(sqrt(x))
+            return wrapResult(sqrt(x))
         case "cbrt":
-            return .number(cbrt(x))
+            return wrapResult(cbrt(x))
 
         // Logarithm
         case "log":
-            return .number(log10(x))
+            return wrapResult(log10(x))
         case "ln":
-            return .number(Foundation.log(x))
+            return wrapResult(Foundation.log(x))
 
         // Rounding
         case "abs":
-            return .number(abs(x))
+            return wrapResult(abs(x))
         case "ceil":
-            return .number(ceil(x))
+            return wrapResult(ceil(x))
         case "floor":
-            return .number(floor(x))
+            return wrapResult(floor(x))
         case "round":
-            return .number(Foundation.round(x))
+            return wrapResult(Foundation.round(x))
 
         // Factorial
         case "fact":
-            return .number(factorial(Int(x)))
+            guard x.isFinite, x >= 0 else { return .undefined }
+            guard x <= 170 else { return .infinity(false) }
+            guard let n = safeInt(from: x) else { return .undefined }
+            return wrapResult(factorial(n))
 
         // Root with two args: root(n, x) = x^(1/n)
         case "root":
             if args.count >= 2, let n = args[0].numericValue, let val = args[1].numericValue, n != 0 {
-                return .number(pow(val, 1.0 / n))
+                return wrapResult(pow(val, 1.0 / n))
             }
             // Single arg: same as sqrt
-            return .number(sqrt(x))
+            return wrapResult(sqrt(x))
 
         default:
             return .undefined
@@ -946,6 +1000,7 @@ public struct Evaluator {
     /// Compute factorial iteratively. Returns Double to handle large values.
     private func factorial(_ n: Int) -> Double {
         guard n >= 0 else { return .nan }
+        guard n <= 170 else { return .infinity }
         guard n > 1 else { return 1 }
         var result: Double = 1
         for i in 2...n {

@@ -115,10 +115,10 @@ private func run() -> Int32 {
             printError("failed to decode stdin as UTF-8")
             return 1
         }
+        // Normalize CRLF line endings to LF before splitting lines
+        stdinText = stdinText.replacingOccurrences(of: "\r\n", with: "\n")
         // Trim a single trailing newline from piped input so we don't emit a spurious empty line
-        if stdinText.hasSuffix("\r\n") {
-            stdinText.removeLast(2)
-        } else if stdinText.hasSuffix("\n") {
+        if stdinText.hasSuffix("\n") {
             stdinText.removeLast()
         }
         documentText = stdinText

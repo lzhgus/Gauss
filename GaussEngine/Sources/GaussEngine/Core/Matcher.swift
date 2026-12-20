@@ -183,7 +183,7 @@ public struct Matcher {
 
     // MARK: - Inline Function Definitions
 
-    /// Matches `fnName(param1, param2, ...) = bodyExpr` (commas are skipped by Tokenizer).
+    /// Matches `fnName(param1, param2, ...) = bodyExpr`.
     private func tryFunctionDefinition(
         _ tokens: [Token],
         definedVariables: Set<String>,
@@ -198,12 +198,17 @@ public struct Matcher {
         var params: [String] = []
         var closeIdx: Int? = nil
         var i = 2
+        var expectParam = true
         while i < tokens.count {
             switch tokens[i] {
-            case .identifier(let paramName):
+            case .identifier(let paramName) where expectParam:
                 params.append(paramName)
+                expectParam = false
                 i += 1
-            case .rightParen:
+            case .comma where !expectParam:
+                expectParam = true
+                i += 1
+            case .rightParen where !expectParam:
                 closeIdx = i
                 i = tokens.count
             default:
@@ -1088,14 +1093,16 @@ private struct ExpressionParser {
 
     // MARK: - Number + Month Name (Date Literal)
 
-    /// Matches "10 June" or "10 June 2026" → Date literal.
+    /// Matches "10 June", "10 June 2026", or "10 June, 2026" → Date literal.
     private mutating func tryNumberMonth(_ dayValue: Double) -> Expression? {
         guard dayValue >= 1, dayValue <= 31 else { return nil }
         guard case .identifier(let name) = current else { return nil }
         guard let month = monthNumber(for: name) else { return nil }
         advance() // consume month identifier
         var explicitYear: Int? = nil
-        if case .number(let yr) = current, yr == yr.rounded(), yr >= 1900, yr <= 2100 {
+        let yearOffset = (current == .comma) ? 1 : 0
+        if case .number(let yr) = peek(offset: yearOffset), yr == yr.rounded(), yr >= 1900, yr <= 2100 {
+            if yearOffset == 1 { advance() } // consume optional ','
             explicitYear = Int(yr)
             advance()
         }
@@ -1117,7 +1124,9 @@ private struct ExpressionParser {
                 advance() // consume month identifier
                 advance() // consume day number
                 var explicitYear: Int? = nil
-                if case .number(let yr) = current, yr == yr.rounded(), yr >= 1900, yr <= 2100 {
+                let yearOffset = (current == .comma) ? 1 : 0
+                if case .number(let yr) = peek(offset: yearOffset), yr == yr.rounded(), yr >= 1900, yr <= 2100 {
+                    if yearOffset == 1 { advance() } // consume optional ','
                     explicitYear = Int(yr)
                     advance()
                 }
@@ -1137,17 +1146,24 @@ private struct ExpressionParser {
                 advance() // consume identifier
                 advance() // consume '('
                 var args: [Expression] = []
-                while true {
+                while !isAtEnd {
                     if case .rightParen = current {
                         advance()
                         break
                     }
-                    if isAtEnd { break }
-                    if let arg = parseExpression(minPrecedence: 0) {
-                        args.append(arg)
+                    guard let arg = parseExpression(minPrecedence: 0) else {
+                        break
                     }
-                    // Skip commas between arguments (if present)
-                    // Commas aren't currently a token type, but future-proof
+                    args.append(arg)
+                    if case .comma = current {
+                        advance() // consume ',' between arguments
+                        continue
+                    }
+                    if case .rightParen = current {
+                        advance()
+                        break
+                    }
+                    break
                 }
                 return .functionCall(name, args)
             }

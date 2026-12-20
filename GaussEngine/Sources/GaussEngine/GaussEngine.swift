@@ -283,6 +283,7 @@ public final class GaussEngine {
         context evalContext: Context
     ) -> Value {
         evalContext.currentLineIndex = lineIndex
+        evalContext.resetLineFunctionCallCount()
 
         // 1. Explicit clock-time timezone conversions (e.g. "8:30am EST in Beijing", "14:00 UTC to PST")
         if let tzFormatted = TimeZoneConverter.evaluateTimeConversion(rawExpression) {
@@ -363,12 +364,17 @@ public final class GaussEngine {
             var cursor = exprStartIndex + 2
             var candidateParams: [Int] = []
             var closedAt: Int? = nil
+            var expectParam = true
             while cursor < raw.count {
                 switch raw[cursor].token {
-                case .identifier:
+                case .identifier where expectParam:
                     candidateParams.append(cursor)
+                    expectParam = false
                     cursor += 1
-                case .rightParen:
+                case .comma where !expectParam:
+                    expectParam = true
+                    cursor += 1
+                case .rightParen where !expectParam:
                     closedAt = cursor
                     cursor = raw.count
                 default:
@@ -445,7 +451,7 @@ public final class GaussEngine {
                 kind = .number
             case .currency:
                 kind = .currency
-            case .op:
+            case .op, .comma:
                 kind = .operator
             case .assignment, .compoundAssignment:
                 kind = (i == fnDefAssignIndex) ? .assignment : .operator
