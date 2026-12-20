@@ -69,7 +69,17 @@ public struct Evaluator {
             return evaluateFunction(name, args: evaluatedArgs)
 
         case .variableRef(let name):
-            return context.getVariable(name) ?? .undefined
+            if let value = context.getVariable(name) {
+                return value
+            }
+            switch name.lowercased() {
+            case "pi":
+                return .number(.pi)
+            case "e":
+                return .number(M_E)
+            default:
+                return .undefined
+            }
 
         case .specialToken(let token):
             switch token {
@@ -98,12 +108,42 @@ public struct Evaluator {
             let result = n / (pct / 100.0)
             return preserveType(result, from: val)
 
+        case .percentOnWhatIs(let pct, let expr):
+            // X% on what is Y -> Y / (1 + X/100)
+            let val = evaluate(expr, context: context)
+            guard let n = val.numericValue else { return .undefined }
+            let divisor = 1.0 + pct / 100.0
+            guard divisor != 0 else { return .undefined }
+            return preserveType(n / divisor, from: val)
+
+        case .percentOffWhatIs(let pct, let expr):
+            // X% off what is Y -> Y / (1 - X/100)
+            let val = evaluate(expr, context: context)
+            guard let n = val.numericValue else { return .undefined }
+            let divisor = 1.0 - pct / 100.0
+            guard divisor != 0 else { return .undefined }
+            return preserveType(n / divisor, from: val)
+
         case .whatPercentOf(let xExpr, let yExpr):
-            // X is what % of Y -> (X / Y) * 100
+            // X is what % of Y / X as [a] % of Y -> (X / Y) * 100
             let xVal = evaluate(xExpr, context: context)
             let yVal = evaluate(yExpr, context: context)
-            guard let x = xVal.numericValue, let y = yVal.numericValue, y != 0 else { return .undefined }
+            guard let (x, y) = comparablePair(xVal, yVal), y != 0 else { return .undefined }
             return .percentage(x / y * 100.0)
+
+        case .asPercentOn(let aExpr, let bExpr):
+            // A as [a] % on B -> ((A - B) / B) * 100
+            let aVal = evaluate(aExpr, context: context)
+            let bVal = evaluate(bExpr, context: context)
+            guard let (a, b) = comparablePair(aVal, bVal), b != 0 else { return .undefined }
+            return .percentage((a - b) / b * 100.0)
+
+        case .asPercentOff(let aExpr, let bExpr):
+            // A as [a] % off B -> ((B - A) / B) * 100
+            let aVal = evaluate(aExpr, context: context)
+            let bVal = evaluate(bExpr, context: context)
+            guard let (a, b) = comparablePair(aVal, bVal), b != 0 else { return .undefined }
+            return .percentage((b - a) / b * 100.0)
 
         case .isPercentOffWhat(let resultExpr, let pct):
             // X is Y% off what -> X / (1 - Y/100)
@@ -496,16 +536,26 @@ public struct Evaluator {
             }
             return .undefined
 
-        // Plain number — timestamp to date conversion, scientific notation
+        // Plain number — base conversion, timestamp to date conversion, scientific notation
         case .number(let n):
-            if targetLower == "date" || targetLower == "datetime" {
+            switch targetLower {
+            case "hex", "hexadecimal":
+                return formatIntegerBase(n, radix: 16, prefix: "0x", uppercase: true)
+            case "bin", "binary":
+                return formatIntegerBase(n, radix: 2, prefix: "0b")
+            case "oct", "octal":
+                return formatIntegerBase(n, radix: 8, prefix: "0o")
+            case "dec", "decimal":
+                return .number(n)
+            case "date", "datetime":
                 let date = timestampConverter.toDate(n)
                 return .date(date)
-            }
-            if targetLower == "sci" || targetLower == "scientific" {
+            case "sci", "scientific":
                 // Format as scientific notation string
                 let formatted = String(format: "%e", n)
                 return .string(formatted)
+            default:
+                break
             }
             // Try to interpret as unit conversion if target is a known unit
             if let (_, _) = definitions.unitsByVariant[targetLower] {
@@ -570,10 +620,35 @@ public struct Evaluator {
         }
     }
 
+    /// Formats a finite number within `Int` range in the given radix with prefix.
+    /// Returns `.undefined` when non-finite or outside `Int` range.
+    private func formatIntegerBase(_ n: Double, radix: Int, prefix: String, uppercase: Bool = false) -> Value {
+        guard n.isFinite, let intVal = Int(exactly: n.rounded(.towardZero)) else {
+            return .undefined
+        }
+        let digits = String(intVal.magnitude, radix: radix, uppercase: uppercase)
+        return .string(intVal < 0 ? "-\(prefix)\(digits)" : "\(prefix)\(digits)")
+    }
+
+    /// Converts two values to a comparable numeric pair, normalizing matching currencies/units.
+    private func comparablePair(_ a: Value, _ b: Value) -> (Double, Double)? {
+        switch (a, b) {
+        case (.currency(_, let aCode), .currency(let bAmt, let bCode)) where aCode != bCode:
+            guard let convertedA = amount(of: a, in: b) else { return nil }
+            return (convertedA, bAmt)
+        case (.unit(_, let aId, let aCat), .unit(let bAmt, let bId, let bCat)) where aCat == bCat && aId != bId:
+            guard let convertedA = amount(of: a, in: b) else { return nil }
+            return (convertedA, bAmt)
+        default:
+            guard let x = a.numericValue, let y = b.numericValue else { return nil }
+            return (x, y)
+        }
+    }
+
     /// The amount of `value` in the currency or unit of `target`, for aggregating line results.
     /// Returns nil when there is no exchange rate for either currency, a unit id is unknown,
     /// or the two values are not both currencies or both units.
-    private func amount(of value: Value, in target: Value) -> Double? {
+    func amount(of value: Value, in target: Value) -> Double? {
         switch (value, target) {
         case (.currency(let v, let from), .currency(_, let to)):
             return from == to ? v : currencyConverter.convert(v, from: from, to: to)

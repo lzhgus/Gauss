@@ -91,4 +91,16 @@ public final class GaussEngine {
     public func reevaluateAll(_ input: String) -> [LineResult] {
         return evaluateDocument(input) // V1: full re-eval
     }
+
+    /// Computes the running total across all evaluated lines in the current document,
+    /// using the same currency/unit conversion rules as `sum`.
+    /// Returns `.undefined` when there are no summable results.
+    public func documentTotal() -> Value {
+        context.total(convert: evaluator.amount(of:in:))
+    }
+
+    /// Names of all variables defined during the most recent document evaluation.
+    public var definedVariableNames: [String] {
+        context.definedVariableNames
+    }
 }

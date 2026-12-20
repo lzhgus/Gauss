@@ -72,16 +72,32 @@ public final class CompletionProvider {
     }
 
     /// Returns completions for a partial word prefix.
+    /// Document variables matching the prefix are prioritized ahead of built-in definitions
+    /// (case-insensitive, deduplicated).
     /// - Parameter prefix: The partial text to complete (case-insensitive).
+    /// - Parameter variables: Variable names defined in the active document.
     /// - Parameter limit: Maximum number of suggestions.
     /// - Returns: Array of completion strings.
-    public func completions(for prefix: String, limit: Int = 8) -> [String] {
-        guard prefix.count >= 2 else { return [] }
+    public func completions(for prefix: String, variables: [String] = [], limit: Int = 8) -> [String] {
+        guard prefix.count >= 2, limit > 0 else { return [] }
         let lower = prefix.lowercased()
 
         var results: [String] = []
+        var seen = Set<String>()
+
+        for variable in variables {
+            let varLower = variable.lowercased()
+            if varLower.hasPrefix(lower), varLower != lower, !seen.contains(varLower) {
+                seen.insert(varLower)
+                results.append(variable)
+                if results.count >= limit { return results }
+            }
+        }
+
         for entry in allWords {
-            if entry.word.lowercased().hasPrefix(lower), entry.word.lowercased() != lower {
+            let wordLower = entry.word.lowercased()
+            if wordLower.hasPrefix(lower), wordLower != lower, !seen.contains(wordLower) {
+                seen.insert(wordLower)
                 results.append(entry.word)
                 if results.count >= limit { break }
             }

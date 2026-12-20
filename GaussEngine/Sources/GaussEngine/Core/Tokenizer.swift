@@ -117,6 +117,9 @@ public struct Tokenizer {
                 if let v = value {
                     tokens.append(.currency(v, currencyCode))
                     idx = newIdx
+                    if consumeAttachedMultiplyX(scalars: scalars, at: &idx) {
+                        tokens.append(.op(.multiply))
+                    }
                 } else {
                     // Not followed by a number — emit identifier of symbol
                     tokens.append(.identifier(String(sc)))
@@ -185,6 +188,9 @@ public struct Tokenizer {
                 }
 
                 tokens.append(.number(numValue))
+                if consumeAttachedMultiplyX(scalars: scalars, at: &idx) {
+                    tokens.append(.op(.multiply))
+                }
                 continue
             }
 
@@ -195,6 +201,15 @@ public struct Tokenizer {
                     idx += 1
                 }
                 let word = String(String.UnicodeScalarView(scalars[start..<idx]))
+
+                // Standalone multiplication 'x'/'X' between value tokens (e.g., "5 x 4", "(2+1) x 3")
+                // without interfering with variable names like "x = 5" or "x + 1".
+                if (word == "x" || word == "X"),
+                   isValueEndingToken(tokens.last),
+                   isNextScalarValueStart(scalars: scalars, from: idx) {
+                    tokens.append(.op(.multiply))
+                    continue
+                }
 
                 // Special case: rgb(R, G, B)
                 if word.lowercased() == "rgb" {
@@ -322,6 +337,23 @@ public struct Tokenizer {
                 continue
             }
 
+            // Unicode arithmetic operators: × (U+00D7), ÷ (U+00F7), − (U+2212)
+            if sc.value == 0x00D7 {
+                tokens.append(.op(.multiply))
+                idx += 1
+                continue
+            }
+            if sc.value == 0x00F7 {
+                tokens.append(.op(.divide))
+                idx += 1
+                continue
+            }
+            if sc.value == 0x2212 {
+                tokens.append(.op(.subtract))
+                idx += 1
+                continue
+            }
+
             // Skip unknown characters
             idx += 1
         }
@@ -331,6 +363,53 @@ public struct Tokenizer {
 
     // MARK: - Scanning helpers
 
+    /// Consumes an attached multiplication 'x'/'X' immediately after a number or currency
+    /// when directly followed by a digit, leading decimal point, or '(' (e.g., `5x4`, `10x20`).
+    private func consumeAttachedMultiplyX(scalars: [Unicode.Scalar], at idx: inout Int) -> Bool {
+        guard idx < scalars.count else { return false }
+        let sc = scalars[idx]
+        guard sc.value == UInt32(UnicodeScalar("x").value) || sc.value == UInt32(UnicodeScalar("X").value) else {
+            return false
+        }
+        let nextIdx = idx + 1
+        guard nextIdx < scalars.count else { return false }
+        let next = scalars[nextIdx]
+        let followedByValue = isDigit(next)
+            || (next.value == UInt32(UnicodeScalar(".").value) && nextIdx + 1 < scalars.count && isDigit(scalars[nextIdx + 1]))
+            || next.value == UInt32(UnicodeScalar("(").value)
+        guard followedByValue else { return false }
+        idx += 1
+        return true
+    }
+
+    private func isValueEndingToken(_ token: Token?) -> Bool {
+        guard let token = token else { return false }
+        switch token {
+        case .number, .hexNumber, .binaryNumber, .octalNumber, .currency, .rightParen:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func isNextScalarValueStart(scalars: [Unicode.Scalar], from start: Int) -> Bool {
+        var peek = start
+        while peek < scalars.count && CharacterSet.whitespaces.contains(scalars[peek]) {
+            peek += 1
+        }
+        guard peek < scalars.count else { return false }
+        let sc = scalars[peek]
+        if isDigit(sc) { return true }
+        if sc.value == UInt32(UnicodeScalar(".").value),
+           peek + 1 < scalars.count,
+           isDigit(scalars[peek + 1]) {
+            return true
+        }
+        if sc.value == UInt32(UnicodeScalar("(").value) { return true }
+        if currencyCodeForScalar(sc) != nil { return true }
+        return false
+    }
+
     /// Scan a Double starting at `from`. Returns (value, nextIndex) or (nil, from).
     private func scanDouble(scalars: [Unicode.Scalar], from start: Int) -> (Double?, Int) {
         var idx = start
@@ -338,6 +417,22 @@ public struct Tokenizer {
         while idx < scalars.count && isDigit(scalars[idx]) {
             str.unicodeScalars.append(scalars[idx])
             idx += 1
+        }
+        // Consume thousands-separator commas (e.g., 1,234 or 1,000,000) only when preceded
+        // by 1-3 integer digits and followed by strictly 3 digits (the 4th char is not a digit).
+        if !str.isEmpty && str.count <= 3 {
+            while idx < scalars.count
+                && scalars[idx].value == UInt32(UnicodeScalar(",").value)
+                && idx + 3 < scalars.count
+                && isDigit(scalars[idx + 1])
+                && isDigit(scalars[idx + 2])
+                && isDigit(scalars[idx + 3])
+                && (idx + 4 >= scalars.count || !isDigit(scalars[idx + 4])) {
+                str.unicodeScalars.append(scalars[idx + 1])
+                str.unicodeScalars.append(scalars[idx + 2])
+                str.unicodeScalars.append(scalars[idx + 3])
+                idx += 4
+            }
         }
         if idx < scalars.count && scalars[idx].value == UInt32(UnicodeScalar(".").value) {
             // Check next is digit

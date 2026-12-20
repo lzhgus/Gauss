@@ -12,6 +12,7 @@ final class PreferencesWindowController: NSWindowController {
     private var fontSizePopUp: NSPopUpButton!
     private var dateFormatPopUp: NSPopUpButton!
     private var appearancePopUp: NSPopUpButton!
+    private var showTotalBarCheckbox: NSButton!
     private var alwaysOnTopCheckbox: NSButton!
     private var launchAtLoginCheckbox: NSButton!
     private var showWindowAtLaunchCheckbox: NSButton!
@@ -141,6 +142,9 @@ final class PreferencesWindowController: NSWindowController {
         appearancePopUp.action = #selector(appearanceChanged)
         mainStack.addArrangedSubview(makeRow(label: "Appearance:", control: appearancePopUp, controlWidth: 120))
 
+        showTotalBarCheckbox = NSButton(checkboxWithTitle: "Show Total Bar", target: self, action: #selector(showTotalBarChanged))
+        mainStack.addArrangedSubview(showTotalBarCheckbox)
+
         // --- Separator ---
         mainStack.addArrangedSubview(makeSeparator())
 
@@ -236,6 +240,7 @@ final class PreferencesWindowController: NSWindowController {
             appearancePopUp.selectItem(at: idx)
         }
 
+        showTotalBarCheckbox.state = settings.showTotalBar ? .on : .off
         alwaysOnTopCheckbox.state = settings.alwaysOnTop ? .on : .off
         launchAtLoginCheckbox.state = settings.launchAtLogin ? .on : .off
         showWindowAtLaunchCheckbox.state = settings.showWindowAtLaunch ? .on : .off
@@ -265,6 +270,10 @@ final class PreferencesWindowController: NSWindowController {
         let idx = appearancePopUp.indexOfSelectedItem
         guard idx >= 0, idx < appearanceOptions.count else { return }
         Settings.shared.appearanceMode = appearanceOptions[idx].mode
+    }
+
+    @objc private func showTotalBarChanged() {
+        Settings.shared.showTotalBar = (showTotalBarCheckbox.state == .on)
     }
 
     @objc private func alwaysOnTopChanged() {

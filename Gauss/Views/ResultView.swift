@@ -15,9 +15,11 @@ final class ResultView: NSView {
     private var textContainerInset: NSSize = NSSize(width: 8, height: 8)
     private var widthConstraint: NSLayoutConstraint?
 
-    // Tracking area for hover
+    // Tracking area for hover & click highlight state
     private var trackingArea: NSTrackingArea?
-    private var hoveredLine: Int? = nil
+    private(set) var hoveredLine: Int? = nil
+    private(set) var clickedLine: Int? = nil
+    private var clickHighlightWorkItem: DispatchWorkItem?
 
     override var isFlipped: Bool { true }
 
@@ -126,6 +128,7 @@ final class ResultView: NSView {
         let font = Theme.monoFont
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.alignment = .right
+        paragraphStyle.lineBreakMode = .byTruncatingTail
 
         for (index, result) in lineResults.enumerated() {
             guard !result.formatted.isEmpty,
@@ -138,38 +141,35 @@ final class ResultView: NSView {
             guard y + metric.height > 0, y < bounds.height else { continue }
 
             let color = resultColor(for: result.value)
+            let isClicked = clickedLine == index
             let isHovered = hoveredLine == index
+
+            if isClicked || isHovered {
+                let pillRect = NSRect(
+                    x: 4,
+                    y: y,
+                    width: max(0, bounds.width - 4),
+                    height: metric.height
+                )
+                let fillColor = isClicked ? Theme.resultClickBackground : Theme.resultHoverBackground
+                fillColor.setFill()
+                NSBezierPath(roundedRect: pillRect, xRadius: 6, yRadius: 6).fill()
+            }
 
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: font,
-                .foregroundColor: isHovered ? color.withAlphaComponent(0.7) : color,
+                .foregroundColor: isClicked ? color.withAlphaComponent(0.85) : color,
                 .paragraphStyle: paragraphStyle,
             ]
 
             let drawRect = NSRect(
-                x: 0,
+                x: 8,
                 y: y,
-                width: bounds.width,
+                width: max(0, bounds.width - 12),
                 height: metric.height
             )
 
-            // Truncate long results with ellipsis (but full value is kept for copy)
-            let maxWidth = bounds.width - 8
-            var displayText = result.formatted
-            let fullAttrStr = NSAttributedString(string: displayText, attributes: attrs)
-            if fullAttrStr.size().width > maxWidth {
-                // Truncate and add ellipsis
-                while displayText.count > 3 {
-                    displayText = String(displayText.dropLast())
-                    let testStr = NSAttributedString(string: displayText + "…", attributes: attrs)
-                    if testStr.size().width <= maxWidth {
-                        displayText += "…"
-                        break
-                    }
-                }
-            }
-
-            let attrStr = NSAttributedString(string: displayText, attributes: attrs)
+            let attrStr = NSAttributedString(string: result.formatted, attributes: attrs)
             attrStr.draw(in: drawRect)
         }
     }
@@ -196,14 +196,28 @@ final class ResultView: NSView {
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         if let lineIndex = lineAt(point: point) {
-            guard lineIndex < lineResults.count else { return }
-            let result = lineResults[lineIndex]
-            guard !result.formatted.isEmpty else { return }
-
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(result.formatted, forType: .string)
-            onResultCopied?(result.formatted)
+            triggerCopy(atLine: lineIndex)
         }
+    }
+
+    func triggerCopy(atLine lineIndex: Int) {
+        guard lineIndex >= 0, lineIndex < lineResults.count else { return }
+        let result = lineResults[lineIndex]
+        guard !result.formatted.isEmpty else { return }
+
+        clickedLine = lineIndex
+        needsDisplay = true
+        clickHighlightWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.clickedLine = nil
+            self?.needsDisplay = true
+        }
+        clickHighlightWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: workItem)
+
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(result.formatted, forType: .string)
+        onResultCopied?(result.formatted)
     }
 
     // MARK: - Hover Cursor
