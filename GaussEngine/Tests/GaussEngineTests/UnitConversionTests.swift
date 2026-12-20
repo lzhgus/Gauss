@@ -293,6 +293,44 @@ final class UnitConversionTests: XCTestCase {
         XCTAssertEqual(val, 300.0, accuracy: 0.01)
     }
 
+    // MARK: - Arithmetic with different units of one category
+
+    func testAddMetersToKilometers() {
+        let result = engine.evaluateLine("1 km + 500 m")
+        XCTAssertEqual(result.value, .unit(1.5, "kilometer", "length"))
+        XCTAssertEqual(result.formatted, "1.5 km")
+    }
+
+    func testAddKilometersToMeters() {
+        let result = engine.evaluateLine("500 m + 1 km")
+        XCTAssertEqual(result.value, .unit(1500, "meter", "length"))
+        XCTAssertEqual(result.formatted, "1,500 m")
+    }
+
+    func testSubtractMetersFromKilometers() {
+        let result = engine.evaluateLine("2 km - 500 m")
+        XCTAssertEqual(result.value, .unit(1.5, "kilometer", "length"))
+    }
+
+    func testAddMinutesToHours() {
+        let result = engine.evaluateLine("1 h + 30 min")
+        XCTAssertEqual(result.value, .unit(1.5, "hour", "time"))
+        XCTAssertEqual(result.formatted, "1.5 hr")
+    }
+
+    func testAddKelvinDifferenceToCelsius() {
+        let result = engine.evaluateLine("20 celsius + 5 kelvin")
+        XCTAssertEqual(result.value, .unit(25, "celsius", "temperature"))
+    }
+
+    func testAddCelsiusDifferenceToFahrenheit() {
+        guard case .unit(let val, let id, _) = engine.evaluateLine("68 fahrenheit + 5 celsius").value else {
+            return XCTFail("Expected unit result")
+        }
+        XCTAssertEqual(id, "fahrenheit")
+        XCTAssertEqual(val, 77, accuracy: 0.0001)
+    }
+
     // MARK: - Formatted output checks
 
     func testFormattedInchesToCm() {
