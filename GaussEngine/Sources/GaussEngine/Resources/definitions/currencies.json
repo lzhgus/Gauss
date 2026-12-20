@@ -245,6 +245,802 @@
       "symbol": "₴",
       "variants": ["₴", "UAH", "uah", "hryvnia", "ukrainian hryvnia"],
       "format": "₴"
+    },
+    {
+      "code": "AFN",
+      "symbol": "؋",
+      "variants": ["AFN", "afn", "afghani", "afghan afghani"],
+      "format": "؋"
+    },
+    {
+      "code": "ALL",
+      "symbol": "L",
+      "variants": ["ALL", "all", "albanian lek", "lek"],
+      "format": "ALL"
+    },
+    {
+      "code": "AMD",
+      "symbol": "֏",
+      "variants": ["֏", "AMD", "amd", "armenian dram", "dram"],
+      "format": "֏"
+    },
+    {
+      "code": "ANG",
+      "symbol": "ƒ",
+      "variants": ["ANG", "ang", "netherlands antillean guilder"],
+      "format": "ANG"
+    },
+    {
+      "code": "AOA",
+      "symbol": "Kz",
+      "variants": ["AOA", "aoa", "kwanza", "angolan kwanza"],
+      "format": "Kz"
+    },
+    {
+      "code": "AWG",
+      "symbol": "ƒ",
+      "variants": ["AWG", "awg", "aruban florin"],
+      "format": "AWG"
+    },
+    {
+      "code": "AZN",
+      "symbol": "₼",
+      "variants": ["₼", "AZN", "azn", "manat", "azerbaijani manat"],
+      "format": "₼"
+    },
+    {
+      "code": "BAM",
+      "symbol": "KM",
+      "variants": ["BAM", "bam", "bosnia convertible mark"],
+      "format": "BAM"
+    },
+    {
+      "code": "BBD",
+      "symbol": "Bds$",
+      "variants": ["BBD", "bbd", "barbadian dollar"],
+      "format": "Bds$"
+    },
+    {
+      "code": "BGN",
+      "symbol": "лв",
+      "variants": ["BGN", "bgn", "bulgarian lev", "lev"],
+      "format": "BGN"
+    },
+    {
+      "code": "BHD",
+      "symbol": "BD",
+      "variants": ["BHD", "bhd", "bahraini dinar"],
+      "format": "BHD"
+    },
+    {
+      "code": "BIF",
+      "symbol": "FBu",
+      "variants": ["BIF", "bif", "burundian franc"],
+      "format": "BIF"
+    },
+    {
+      "code": "BMD",
+      "symbol": "BD$",
+      "variants": ["BMD", "bmd", "bermudian dollar"],
+      "format": "BD$"
+    },
+    {
+      "code": "BND",
+      "symbol": "B$",
+      "variants": ["BND", "bnd", "brunei dollar"],
+      "format": "B$"
+    },
+    {
+      "code": "BOB",
+      "symbol": "Bs.",
+      "variants": ["BOB", "bob", "boliviano", "bolivian boliviano"],
+      "format": "Bs."
+    },
+    {
+      "code": "BSD",
+      "symbol": "B$",
+      "variants": ["BSD", "bsd", "bahamian dollar"],
+      "format": "BSD"
+    },
+    {
+      "code": "BTN",
+      "symbol": "Nu.",
+      "variants": ["BTN", "btn", "ngultrum", "bhutanese ngultrum"],
+      "format": "Nu."
+    },
+    {
+      "code": "BWP",
+      "symbol": "P",
+      "variants": ["BWP", "bwp", "pula", "botswana pula"],
+      "format": "BWP"
+    },
+    {
+      "code": "BYN",
+      "symbol": "Br",
+      "variants": ["BYN", "byn", "belarusian ruble"],
+      "format": "BYN"
+    },
+    {
+      "code": "BZD",
+      "symbol": "BZ$",
+      "variants": ["BZD", "bzd", "belize dollar"],
+      "format": "BZ$"
+    },
+    {
+      "code": "CDF",
+      "symbol": "FC",
+      "variants": ["CDF", "cdf", "congolese franc"],
+      "format": "CDF"
+    },
+    {
+      "code": "CRC",
+      "symbol": "₡",
+      "variants": ["₡", "CRC", "crc", "costa rican colon", "colon"],
+      "format": "₡"
+    },
+    {
+      "code": "CUP",
+      "symbol": "CUP$",
+      "variants": ["CUP", "cup", "cuban peso"],
+      "format": "CUP$"
+    },
+    {
+      "code": "CVE",
+      "symbol": "Esc",
+      "variants": ["CVE", "cve", "cape verdean escudo"],
+      "format": "CVE"
+    },
+    {
+      "code": "DJF",
+      "symbol": "Fdj",
+      "variants": ["DJF", "djf", "djiboutian franc"],
+      "format": "DJF"
+    },
+    {
+      "code": "DOP",
+      "symbol": "RD$",
+      "variants": ["RD$", "DOP", "dop", "dominican peso"],
+      "format": "RD$"
+    },
+    {
+      "code": "DZD",
+      "symbol": "DA",
+      "variants": ["DZD", "dzd", "algerian dinar"],
+      "format": "DZD"
+    },
+    {
+      "code": "ERN",
+      "symbol": "Nfk",
+      "variants": ["ERN", "ern", "eritrean nakfa", "nakfa"],
+      "format": "ERN"
+    },
+    {
+      "code": "ETB",
+      "symbol": "Br",
+      "variants": ["ETB", "etb", "ethiopian birr", "birr"],
+      "format": "ETB"
+    },
+    {
+      "code": "FJD",
+      "symbol": "FJ$",
+      "variants": ["FJ$", "FJD", "fjd", "fijian dollar"],
+      "format": "FJ$"
+    },
+    {
+      "code": "FKP",
+      "symbol": "FK£",
+      "variants": ["FKP", "fkp", "falkland islands pound"],
+      "format": "FK£"
+    },
+    {
+      "code": "FOK",
+      "symbol": "kr",
+      "variants": ["FOK", "fok", "faroese krona"],
+      "format": "FOK"
+    },
+    {
+      "code": "GEL",
+      "symbol": "₾",
+      "variants": ["₾", "GEL", "gel", "georgian lari", "lari"],
+      "format": "₾"
+    },
+    {
+      "code": "GGP",
+      "symbol": "£",
+      "variants": ["GGP", "ggp", "guernsey pound"],
+      "format": "GGP"
+    },
+    {
+      "code": "GHS",
+      "symbol": "₵",
+      "variants": ["₵", "GHS", "ghs", "ghanaian cedi", "cedi"],
+      "format": "₵"
+    },
+    {
+      "code": "GIP",
+      "symbol": "£",
+      "variants": ["GIP", "gip", "gibraltar pound"],
+      "format": "GIP"
+    },
+    {
+      "code": "GMD",
+      "symbol": "D",
+      "variants": ["GMD", "gmd", "gambian dalasi", "dalasi"],
+      "format": "GMD"
+    },
+    {
+      "code": "GNF",
+      "symbol": "FG",
+      "variants": ["GNF", "gnf", "guinean franc"],
+      "format": "GNF"
+    },
+    {
+      "code": "GTQ",
+      "symbol": "Q",
+      "variants": ["GTQ", "gtq", "guatemalan quetzal", "quetzal"],
+      "format": "GTQ"
+    },
+    {
+      "code": "GYD",
+      "symbol": "GY$",
+      "variants": ["GYD", "gyd", "guyanese dollar"],
+      "format": "GY$"
+    },
+    {
+      "code": "HNL",
+      "symbol": "L",
+      "variants": ["HNL", "hnl", "honduran lempira", "lempira"],
+      "format": "HNL"
+    },
+    {
+      "code": "HRK",
+      "symbol": "kn",
+      "variants": ["HRK", "hrk", "croatian kuna", "kuna"],
+      "format": "HRK"
+    },
+    {
+      "code": "HTG",
+      "symbol": "G",
+      "variants": ["HTG", "htg", "haitian gourde", "gourde"],
+      "format": "HTG"
+    },
+    {
+      "code": "IMP",
+      "symbol": "£",
+      "variants": ["IMP", "imp", "manx pound"],
+      "format": "IMP"
+    },
+    {
+      "code": "IQD",
+      "symbol": "IQD",
+      "variants": ["IQD", "iqd", "iraqi dinar"],
+      "format": "IQD"
+    },
+    {
+      "code": "IRR",
+      "symbol": "IRR",
+      "variants": ["IRR", "irr", "iranian rial"],
+      "format": "IRR"
+    },
+    {
+      "code": "ISK",
+      "symbol": "kr",
+      "variants": ["ISK", "isk", "icelandic krona", "icelandic króna"],
+      "format": "ISK"
+    },
+    {
+      "code": "JEP",
+      "symbol": "£",
+      "variants": ["JEP", "jep", "jersey pound"],
+      "format": "JEP"
+    },
+    {
+      "code": "JMD",
+      "symbol": "J$",
+      "variants": ["J$", "JMD", "jmd", "jamaican dollar"],
+      "format": "J$"
+    },
+    {
+      "code": "JOD",
+      "symbol": "JD",
+      "variants": ["JOD", "jod", "jordanian dinar"],
+      "format": "JOD"
+    },
+    {
+      "code": "KES",
+      "symbol": "KSh",
+      "variants": ["KES", "kes", "kenyan shilling"],
+      "format": "KSh"
+    },
+    {
+      "code": "KGS",
+      "symbol": "с",
+      "variants": ["KGS", "kgs", "kyrgyzstani som"],
+      "format": "KGS"
+    },
+    {
+      "code": "KHR",
+      "symbol": "៛",
+      "variants": ["៛", "KHR", "khr", "cambodian riel", "riel"],
+      "format": "៛"
+    },
+    {
+      "code": "KID",
+      "symbol": "$",
+      "variants": ["KID", "kid", "kiribati dollar"],
+      "format": "KID"
+    },
+    {
+      "code": "KMF",
+      "symbol": "CF",
+      "variants": ["KMF", "kmf", "comorian franc"],
+      "format": "KMF"
+    },
+    {
+      "code": "KWD",
+      "symbol": "KD",
+      "variants": ["KWD", "kwd", "kuwaiti dinar"],
+      "format": "KWD"
+    },
+    {
+      "code": "KYD",
+      "symbol": "CI$",
+      "variants": ["KYD", "kyd", "cayman islands dollar"],
+      "format": "CI$"
+    },
+    {
+      "code": "KZT",
+      "symbol": "₸",
+      "variants": ["₸", "KZT", "kzt", "kazakhstani tenge", "tenge"],
+      "format": "₸"
+    },
+    {
+      "code": "LAK",
+      "symbol": "₭",
+      "variants": ["₭", "LAK", "lak", "lao kip", "kip"],
+      "format": "₭"
+    },
+    {
+      "code": "LBP",
+      "symbol": "L£",
+      "variants": ["LBP", "lbp", "lebanese pound"],
+      "format": "LBP"
+    },
+    {
+      "code": "LKR",
+      "symbol": "Rs",
+      "variants": ["LKR", "lkr", "sri lankan rupee"],
+      "format": "LKR"
+    },
+    {
+      "code": "LRD",
+      "symbol": "L$",
+      "variants": ["LRD", "lrd", "liberian dollar"],
+      "format": "LRD"
+    },
+    {
+      "code": "LSL",
+      "symbol": "L",
+      "variants": ["LSL", "lsl", "lesotho loti", "loti"],
+      "format": "LSL"
+    },
+    {
+      "code": "LYD",
+      "symbol": "LD",
+      "variants": ["LYD", "lyd", "libyan dinar"],
+      "format": "LYD"
+    },
+    {
+      "code": "MAD",
+      "symbol": "DH",
+      "variants": ["MAD", "mad", "moroccan dirham"],
+      "format": "MAD"
+    },
+    {
+      "code": "MDL",
+      "symbol": "L",
+      "variants": ["MDL", "mdl", "moldovan leu"],
+      "format": "MDL"
+    },
+    {
+      "code": "MGA",
+      "symbol": "Ar",
+      "variants": ["MGA", "mga", "malagasy ariary", "ariary"],
+      "format": "MGA"
+    },
+    {
+      "code": "MKD",
+      "symbol": "ден",
+      "variants": ["MKD", "mkd", "macedonian denar", "denar"],
+      "format": "MKD"
+    },
+    {
+      "code": "MMK",
+      "symbol": "Ks",
+      "variants": ["MMK", "mmk", "myanmar kyat", "kyat"],
+      "format": "MMK"
+    },
+    {
+      "code": "MNT",
+      "symbol": "₮",
+      "variants": ["₮", "MNT", "mnt", "mongolian tugrik", "tugrik"],
+      "format": "₮"
+    },
+    {
+      "code": "MOP",
+      "symbol": "MOP$",
+      "variants": ["MOP$", "MOP", "mop", "macanese pataca", "pataca"],
+      "format": "MOP$"
+    },
+    {
+      "code": "MRU",
+      "symbol": "UM",
+      "variants": ["MRU", "mru", "mauritanian ouguiya", "ouguiya"],
+      "format": "MRU"
+    },
+    {
+      "code": "MUR",
+      "symbol": "Rs",
+      "variants": ["MUR", "mur", "mauritian rupee"],
+      "format": "MUR"
+    },
+    {
+      "code": "MVR",
+      "symbol": "Rf",
+      "variants": ["MVR", "mvr", "maldivian rufiyaa", "rufiyaa"],
+      "format": "MVR"
+    },
+    {
+      "code": "MWK",
+      "symbol": "MK",
+      "variants": ["MWK", "mwk", "malawian kwacha"],
+      "format": "MWK"
+    },
+    {
+      "code": "MZN",
+      "symbol": "MT",
+      "variants": ["MZN", "mzn", "mozambican metical", "metical"],
+      "format": "MZN"
+    },
+    {
+      "code": "NAD",
+      "symbol": "N$",
+      "variants": ["NAD", "nad", "namibian dollar"],
+      "format": "N$"
+    },
+    {
+      "code": "NIO",
+      "symbol": "C$",
+      "variants": ["NIO", "nio", "nicaraguan cordoba", "cordoba"],
+      "format": "NIO"
+    },
+    {
+      "code": "NPR",
+      "symbol": "Rs",
+      "variants": ["NPR", "npr", "nepalese rupee"],
+      "format": "NPR"
+    },
+    {
+      "code": "OMR",
+      "symbol": "OMR",
+      "variants": ["OMR", "omr", "omani rial"],
+      "format": "OMR"
+    },
+    {
+      "code": "PAB",
+      "symbol": "B/.",
+      "variants": ["PAB", "pab", "panamanian balboa", "balboa"],
+      "format": "PAB"
+    },
+    {
+      "code": "PEN",
+      "symbol": "S/",
+      "variants": ["PEN", "pen", "peruvian sol"],
+      "format": "S/"
+    },
+    {
+      "code": "PGK",
+      "symbol": "K",
+      "variants": ["PGK", "pgk", "papua new guinean kina", "kina"],
+      "format": "PGK"
+    },
+    {
+      "code": "PYG",
+      "symbol": "₲",
+      "variants": ["₲", "PYG", "pyg", "paraguayan guarani", "guarani"],
+      "format": "₲"
+    },
+    {
+      "code": "QAR",
+      "symbol": "QR",
+      "variants": ["QAR", "qar", "qatari riyal"],
+      "format": "QAR"
+    },
+    {
+      "code": "RON",
+      "symbol": "lei",
+      "variants": ["RON", "ron", "romanian leu"],
+      "format": "RON"
+    },
+    {
+      "code": "RSD",
+      "symbol": "din",
+      "variants": ["RSD", "rsd", "serbian dinar"],
+      "format": "RSD"
+    },
+    {
+      "code": "RWF",
+      "symbol": "FRw",
+      "variants": ["RWF", "rwf", "rwandan franc"],
+      "format": "RWF"
+    },
+    {
+      "code": "SBD",
+      "symbol": "SI$",
+      "variants": ["SBD", "sbd", "solomon islands dollar"],
+      "format": "SI$"
+    },
+    {
+      "code": "SCR",
+      "symbol": "SR",
+      "variants": ["SCR", "scr", "seychellois rupee"],
+      "format": "SCR"
+    },
+    {
+      "code": "SDG",
+      "symbol": "SDG",
+      "variants": ["SDG", "sdg", "sudanese pound"],
+      "format": "SDG"
+    },
+    {
+      "code": "SHP",
+      "symbol": "£",
+      "variants": ["SHP", "shp", "saint helena pound"],
+      "format": "SHP"
+    },
+    {
+      "code": "SLE",
+      "symbol": "Le",
+      "variants": ["SLE", "sle", "sierra leonean leone", "leone"],
+      "format": "SLE"
+    },
+    {
+      "code": "SLL",
+      "symbol": "Le",
+      "variants": ["SLL", "sll", "old sierra leonean leone"],
+      "format": "SLL"
+    },
+    {
+      "code": "SOS",
+      "symbol": "Sh",
+      "variants": ["SOS", "sos", "somali shilling"],
+      "format": "SOS"
+    },
+    {
+      "code": "SRD",
+      "symbol": "SR$",
+      "variants": ["SRD", "srd", "surinamese dollar"],
+      "format": "SR$"
+    },
+    {
+      "code": "SSP",
+      "symbol": "SS£",
+      "variants": ["SSP", "ssp", "south sudanese pound"],
+      "format": "SSP"
+    },
+    {
+      "code": "STN",
+      "symbol": "Db",
+      "variants": ["STN", "stn", "dobra"],
+      "format": "STN"
+    },
+    {
+      "code": "SYP",
+      "symbol": "S£",
+      "variants": ["SYP", "syp", "syrian pound"],
+      "format": "SYP"
+    },
+    {
+      "code": "SZL",
+      "symbol": "E",
+      "variants": ["SZL", "szl", "swazi lilangeni", "lilangeni"],
+      "format": "SZL"
+    },
+    {
+      "code": "TJS",
+      "symbol": "SM",
+      "variants": ["TJS", "tjs", "tajikistani somoni", "somoni"],
+      "format": "TJS"
+    },
+    {
+      "code": "TMT",
+      "symbol": "m",
+      "variants": ["TMT", "tmt", "turkmenistani manat"],
+      "format": "TMT"
+    },
+    {
+      "code": "TND",
+      "symbol": "DT",
+      "variants": ["TND", "tnd", "tunisian dinar"],
+      "format": "TND"
+    },
+    {
+      "code": "TOP",
+      "symbol": "T$",
+      "variants": ["TOP", "top", "tongan paanga", "paanga"],
+      "format": "T$"
+    },
+    {
+      "code": "TTD",
+      "symbol": "TT$",
+      "variants": ["TT$", "TTD", "ttd", "trinidad and tobago dollar"],
+      "format": "TT$"
+    },
+    {
+      "code": "TVD",
+      "symbol": "$",
+      "variants": ["TVD", "tvd", "tuvaluan dollar"],
+      "format": "TVD"
+    },
+    {
+      "code": "TZS",
+      "symbol": "TSh",
+      "variants": ["TZS", "tzs", "tanzanian shilling"],
+      "format": "TSh"
+    },
+    {
+      "code": "UGX",
+      "symbol": "USh",
+      "variants": ["UGX", "ugx", "ugandan shilling"],
+      "format": "UGX"
+    },
+    {
+      "code": "UYU",
+      "symbol": "$U",
+      "variants": ["UYU", "uyu", "uruguayan peso"],
+      "format": "$U"
+    },
+    {
+      "code": "UZS",
+      "symbol": "so'm",
+      "variants": ["UZS", "uzs", "uzbekistani som"],
+      "format": "UZS"
+    },
+    {
+      "code": "VES",
+      "symbol": "Bs.S",
+      "variants": ["VES", "ves", "venezuelan bolivar", "bolivar"],
+      "format": "Bs.S"
+    },
+    {
+      "code": "VUV",
+      "symbol": "VT",
+      "variants": ["VUV", "vuv", "vanuatu vatu", "vatu"],
+      "format": "VT"
+    },
+    {
+      "code": "WST",
+      "symbol": "WS$",
+      "variants": ["WST", "wst", "samoan tala", "tala"],
+      "format": "WS$"
+    },
+    {
+      "code": "XAF",
+      "symbol": "FCFA",
+      "variants": ["XAF", "xaf", "central african cfa franc"],
+      "format": "FCFA"
+    },
+    {
+      "code": "XCD",
+      "symbol": "EC$",
+      "variants": ["EC$", "XCD", "xcd", "east caribbean dollar"],
+      "format": "EC$"
+    },
+    {
+      "code": "XDR",
+      "symbol": "SDR",
+      "variants": ["XDR", "xdr", "special drawing rights"],
+      "format": "SDR"
+    },
+    {
+      "code": "XOF",
+      "symbol": "CFA",
+      "variants": ["XOF", "xof", "west african cfa franc"],
+      "format": "CFA"
+    },
+    {
+      "code": "XPF",
+      "symbol": "CFP",
+      "variants": ["XPF", "xpf", "cfp franc"],
+      "format": "CFP"
+    },
+    {
+      "code": "YER",
+      "symbol": "YER",
+      "variants": ["YER", "yer", "yemeni rial"],
+      "format": "YER"
+    },
+    {
+      "code": "ZMW",
+      "symbol": "ZK",
+      "variants": ["ZMW", "zmw", "zambian kwacha", "kwacha"],
+      "format": "ZK"
+    },
+    {
+      "code": "ZWL",
+      "symbol": "Z$",
+      "variants": ["ZWL", "zwl", "zimbabwean dollar"],
+      "format": "Z$"
+    },
+    {
+      "code": "BTC",
+      "symbol": "BTC",
+      "variants": ["₿", "BTC", "btc", "bitcoin", "bitcoins"],
+      "format": "BTC",
+      "symbolPosition": "suffix"
+    },
+    {
+      "code": "ETH",
+      "symbol": "ETH",
+      "variants": ["Ξ", "ETH", "eth", "ethereum", "ether"],
+      "format": "ETH",
+      "symbolPosition": "suffix"
+    },
+    {
+      "code": "SOL",
+      "symbol": "SOL",
+      "variants": ["SOL", "sol", "solana"],
+      "format": "SOL",
+      "symbolPosition": "suffix"
+    },
+    {
+      "code": "USDT",
+      "symbol": "USDT",
+      "variants": ["USDT", "usdt", "tether"],
+      "format": "USDT",
+      "symbolPosition": "suffix"
+    },
+    {
+      "code": "USDC",
+      "symbol": "USDC",
+      "variants": ["USDC", "usdc", "usd coin"],
+      "format": "USDC",
+      "symbolPosition": "suffix"
+    },
+    {
+      "code": "BNB",
+      "symbol": "BNB",
+      "variants": ["BNB", "bnb", "binance coin"],
+      "format": "BNB",
+      "symbolPosition": "suffix"
+    },
+    {
+      "code": "XRP",
+      "symbol": "XRP",
+      "variants": ["XRP", "xrp", "ripple"],
+      "format": "XRP",
+      "symbolPosition": "suffix"
+    },
+    {
+      "code": "DOGE",
+      "symbol": "DOGE",
+      "variants": ["DOGE", "doge", "dogecoin"],
+      "format": "DOGE",
+      "symbolPosition": "suffix"
+    },
+    {
+      "code": "ADA",
+      "symbol": "ADA",
+      "variants": ["ADA", "ada", "cardano"],
+      "format": "ADA",
+      "symbolPosition": "suffix"
+    },
+    {
+      "code": "TON",
+      "symbol": "TON",
+      "variants": ["TON", "ton", "toncoin"],
+      "format": "TON",
+      "symbolPosition": "suffix"
     }
   ]
 }

@@ -39,6 +39,18 @@ private final class FormatterCache: @unchecked Sendable {
         return formatter.string(from: value)
     }
 
+    func formatPlainNumber(_ value: NSNumber, maxFractionDigits: Int) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.usesGroupingSeparator = false
+        formatter.minimumFractionDigits = 0
+        formatter.maximumFractionDigits = max(0, maxFractionDigits)
+        formatter.decimalSeparator = "."
+        return formatter.string(from: value)
+    }
+
     func formatDate(_ date: Date, format: String) -> String {
         lock.lock()
         defer { lock.unlock() }
@@ -104,19 +116,52 @@ public struct ValueFormatter {
         }
     }
 
+    /// Returns a lossless, re-parsable string representation of `value` suitable for
+    /// pasting back into Gauss (no thousands separators, full precision, unambiguous currency/unit).
+    public func formatParsable(_ value: Value) -> String {
+        switch value {
+        case .number(let n):
+            return formatLosslessNumber(n)
+        case .currency(let amount, let code):
+            return "\(formatLosslessNumber(amount)) \(code)"
+        case .unit(let amount, let unitId, _):
+            let unitToken = parsableUnitToken(unitId: unitId)
+            return "\(formatLosslessNumber(amount)) \(unitToken)"
+        case .percentage(let p):
+            return "\(formatLosslessNumber(p))%"
+        case .undefined, .circular:
+            return ""
+        default:
+            return format(value)
+        }
+    }
+
     // MARK: - Unit Format Lookup
 
     /// Returns the display format string for a unit id, falling back to the id itself.
     private func unitFormatString(unitId: String) -> String {
-        guard let defs = definitions else { return unitId }
-        for category in defs.unitCategories {
-            for unit in category.units {
-                if unit.id == unitId {
-                    return unit.format
-                }
-            }
+        if let defs = definitions, let (unit, _) = defs.unitsById[unitId] {
+            return unit.format
         }
         return unitId
+    }
+
+    private func parsableUnitToken(unitId: String) -> String {
+        guard let defs = definitions, let (unit, _) = defs.unitsById[unitId] else {
+            return unitId
+        }
+        if let (resolved, _) = defs.lookupUnit(variant: unit.format), resolved.id == unitId {
+            return unit.format
+        }
+        return unitId
+    }
+
+    private func formatLosslessNumber(_ n: Double) -> String {
+        guard n.isFinite else { return n.sign == .minus ? "-∞" : "∞" }
+        if n == n.rounded() && abs(n) < 1e15 {
+            return String(Int64(n))
+        }
+        return FormatterCache.shared.formatPlainNumber(NSNumber(value: n), maxFractionDigits: 12) ?? String(n)
     }
 
     // MARK: - Number Formatting
@@ -141,8 +186,24 @@ public struct ValueFormatter {
     // MARK: - Currency Formatting
 
     private func formatCurrency(_ amount: Double, code: String) -> String {
-        let symbol = currencySymbol(for: code)
+        let currencyDef = definitions?.currencyByCode[code.uppercased()]
+        let symbol = currencyDef?.symbol ?? currencySymbol(for: code)
+        let isSuffix = currencyDef?.symbolPosition == "suffix"
         let maxDigits = max(0, maxDecimalPlaces)
+
+        if isSuffix {
+            if amount == amount.rounded() && abs(amount) < 1e15 {
+                return "\(formatWithCommas(Int(amount))) \(symbol)"
+            }
+            let effectiveMax = (amount != 0 && abs(amount) < 0.01) ? max(maxDigits, 6) : maxDigits
+            let formatted = FormatterCache.shared.formatNumber(
+                NSNumber(value: amount),
+                minFractionDigits: 0,
+                maxFractionDigits: effectiveMax
+            ) ?? String(amount)
+            return "\(formatted) \(symbol)"
+        }
+
         if amount == amount.rounded() && abs(amount) < 1e15 {
             // Integer amount — no decimals (strip .00)
             return "\(symbol)\(formatWithCommas(Int(amount)))"

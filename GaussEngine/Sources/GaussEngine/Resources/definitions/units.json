@@ -111,6 +111,24 @@
           "variants": ["pica", "picas", "pc"],
           "format": "pc",
           "toBase": 0.004233333333333
+        },
+        {
+          "id": "pixel",
+          "variants": ["pixel", "pixels", "px"],
+          "format": "px",
+          "toBase": 0.0002645833333333333
+        },
+        {
+          "id": "em",
+          "variants": ["em", "ems"],
+          "format": "em",
+          "toBase": 0.004233333333333333
+        },
+        {
+          "id": "rem",
+          "variants": ["rem", "rems"],
+          "format": "rem",
+          "toBase": 0.004233333333333333
         }
       ]
     },
@@ -234,25 +252,25 @@
         },
         {
           "id": "cubic_meter",
-          "variants": ["cubic meter", "cubic meters", "cubic metre", "cubic metres", "m³", "m3"],
+          "variants": ["cubic meter", "cubic meters", "cubic metre", "cubic metres", "cu m", "cu meter", "cu meters", "m³", "m3"],
           "format": "m³",
           "toBase": 1000.0
         },
         {
           "id": "cubic_centimeter",
-          "variants": ["cubic centimeter", "cubic centimeters", "cubic centimetre", "cubic centimetres", "cm³", "cm3", "cc"],
+          "variants": ["cubic centimeter", "cubic centimeters", "cubic centimetre", "cubic centimetres", "cu cm", "cu centimeter", "cu centimeters", "cm³", "cm3", "cc"],
           "format": "cm³",
           "toBase": 0.001
         },
         {
           "id": "cubic_inch",
-          "variants": ["cubic inch", "cubic inches", "in³", "in3"],
+          "variants": ["cubic inch", "cubic inches", "cu in", "cu inch", "cu inches", "in³", "in3"],
           "format": "in³",
           "toBase": 0.016387064
         },
         {
           "id": "cubic_foot",
-          "variants": ["cubic foot", "cubic feet", "ft³", "ft3"],
+          "variants": ["cubic foot", "cubic feet", "cu ft", "cu foot", "cu feet", "ft³", "ft3"],
           "format": "ft³",
           "toBase": 28.316846592
         }
@@ -279,6 +297,12 @@
           "variants": ["square centimeter", "square centimeters", "square centimetre", "square centimetres", "sq cm", "cm²", "cm2"],
           "format": "cm²",
           "toBase": 0.0001
+        },
+        {
+          "id": "sq_millimeter",
+          "variants": ["square millimeter", "square millimeters", "square millimetre", "square millimetres", "sq mm", "mm²", "mm2"],
+          "format": "mm²",
+          "toBase": 0.000001
         },
         {
           "id": "hectare",

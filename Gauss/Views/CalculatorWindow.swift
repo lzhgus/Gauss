@@ -2,23 +2,30 @@ import Cocoa
 import GaussEngine
 
 /// The main calculator window controller.
-/// Manages the CalcTextView, ResultView, and TotalBar.
+/// Manages the CalcTextView, draggable divider, ResultView, TotalBar, and NotesListPopover.
 final class CalculatorWindowController: NSWindowController {
 
     private let engine: GaussEngine
     private(set) var calcTextView: CalcTextView!
     private(set) var resultView: ResultView!
     private(set) var totalBar: TotalBar!
+    private var dividerHandle: DividerDragView!
+    private var editorContainer: NSView!
+    private var notesButton: NSButton?
+    private var notesPopover: NSPopover?
+    private var notesPopoverController: NotesListPopoverController?
     private var lineResults: [GaussEngine.LineResult] = []
     private let syntaxHighlighter = SyntaxHighlighter()
-    private let documentController = DocumentController()
+    let documentController: DocumentController
     private var isEvaluating = false
+    private var liveTimeTimer: Timer?
 
     // MARK: - Position Persistence Keys
     private static let frameKey = "GaussWindowFrame"
 
-    init(engine: GaussEngine) {
+    init(engine: GaussEngine, documentController: DocumentController = DocumentController()) {
         self.engine = engine
+        self.documentController = documentController
 
         // Create the window
         let contentRect = CalculatorWindowController.restoredFrame()
@@ -47,6 +54,7 @@ final class CalculatorWindowController: NSWindowController {
         setupContentView()
         setupTitlebarAccessory()
         loadSavedDocument()
+        startLiveTimeTimer()
 
         // Observe settings changes directly
         NotificationCenter.default.addObserver(
@@ -57,17 +65,41 @@ final class CalculatorWindowController: NSWindowController {
         )
     }
 
+    deinit {
+        liveTimeTimer?.invalidate()
+        NotificationCenter.default.removeObserver(self)
+    }
+
     @objc private func onSettingsChanged() {
         applySettings()
     }
 
-    // MARK: - Document Persistence
+    // MARK: - Low-Power 60s Live Time Refresh
+
+    private func startLiveTimeTimer() {
+        let timer = Timer.scheduledTimer(withTimeInterval: 60.0, repeats: true) { [weak self] _ in
+            self?.refreshLiveTimeIfNeeded()
+        }
+        timer.tolerance = 5.0
+        liveTimeTimer = timer
+    }
+
+    private func refreshLiveTimeIfNeeded() {
+        guard let window = window, window.isVisible, let textView = calcTextView else { return }
+        guard Self.documentNeedsLiveTimeRefresh(textView.string) else { return }
+        reevaluateCurrentDocument()
+    }
+
+    static func documentNeedsLiveTimeRefresh(_ text: String) -> Bool {
+        TimeZoneConverter.containsLiveTimeExpression(text)
+    }
+
+    // MARK: - Document Persistence & Multi-Note Switching
 
     private func loadSavedDocument() {
         let saved = documentController.loadCurrent()
-        guard !saved.isEmpty else { return }
         calcTextView.string = saved
-        handleTextChanged(saved)
+        evaluateAndRefresh(saved, save: false)
     }
 
     override func showWindow(_ sender: Any?) {
@@ -146,8 +178,8 @@ final class CalculatorWindowController: NSWindowController {
             mainStack.trailingAnchor.constraint(equalTo: visualEffect.trailingAnchor),
         ])
 
-        // Editor area: CalcTextView (left) + ResultView (right) sharing a scroll
-        let editorContainer = setupEditorArea()
+        // Editor area: CalcTextView (left) + Draggable Divider + ResultView (right)
+        editorContainer = setupEditorArea()
         mainStack.addArrangedSubview(editorContainer)
 
         // Bottom total bar
@@ -164,7 +196,6 @@ final class CalculatorWindowController: NSWindowController {
     }
 
     private func setupEditorArea() -> NSView {
-        // Container to hold the scroll view
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
 
@@ -183,11 +214,6 @@ final class CalculatorWindowController: NSWindowController {
         scrollView.drawsBackground = false
         scrollView.autohidesScrollers = true
 
-        // Create a split content view that holds both text and results
-        let splitView = EditorSplitView()
-        splitView.translatesAutoresizingMaskIntoConstraints = false
-
-        // Set up the text view inside the scroll view
         calcTextView.minSize = NSSize(width: 0, height: 0)
         calcTextView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         calcTextView.isVerticallyResizable = true
@@ -199,13 +225,28 @@ final class CalculatorWindowController: NSWindowController {
         // ResultView as a column to the right of the editor
         resultView = ResultView()
         resultView.translatesAutoresizingMaskIntoConstraints = false
+        resultView.customWidth = Settings.shared.resultPaneWidth
         resultView.attachWidthConstraint()
         resultView.onResultCopied = { [weak self] formatted in
             self?.showCopyToast(formatted)
         }
 
+        // Draggable divider hotzone centered along resultView's leading edge
+        dividerHandle = DividerDragView()
+        dividerHandle.translatesAutoresizingMaskIntoConstraints = false
+        dividerHandle.onDrag = { [weak self] windowPoint in
+            self?.handleDividerDrag(atWindowPoint: windowPoint)
+        }
+        dividerHandle.onDragEnd = { [weak self] in
+            self?.persistDividerWidth()
+        }
+        dividerHandle.onDoubleClick = { [weak self] in
+            self?.resetDividerToAdaptive()
+        }
+
         container.addSubview(scrollView)
         container.addSubview(resultView)
+        container.addSubview(dividerHandle)
 
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: container.topAnchor),
@@ -216,6 +257,11 @@ final class CalculatorWindowController: NSWindowController {
             resultView.topAnchor.constraint(equalTo: container.topAnchor),
             resultView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
             resultView.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
+
+            dividerHandle.topAnchor.constraint(equalTo: container.topAnchor),
+            dividerHandle.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            dividerHandle.centerXAnchor.constraint(equalTo: resultView.leadingAnchor),
+            dividerHandle.widthAnchor.constraint(equalToConstant: 8),
         ])
 
         // Sync scroll position
@@ -230,26 +276,62 @@ final class CalculatorWindowController: NSWindowController {
         return container
     }
 
-    // MARK: - Toolbar Buttons (+ and ≡ in titlebar area)
+    // MARK: - Divider Dragging
+
+    private func handleDividerDrag(atWindowPoint windowPoint: NSPoint) {
+        let localPoint = editorContainer.convert(windowPoint, from: nil)
+        let available = editorContainer.bounds.width
+        let desiredWidth = available - 12 - localPoint.x
+        let clamped = ResultView.clampedCustomWidth(desiredWidth, available: available)
+        resultView.customWidth = clamped
+        resultView.update(with: lineResults, textView: calcTextView)
+    }
+
+    private func persistDividerWidth() {
+        if resultView.customWidth > 0 {
+            Settings.shared.resultPaneWidth = resultView.customWidth
+        }
+    }
+
+    func resetDividerToAdaptive() {
+        resultView.customWidth = 0
+        Settings.shared.resultPaneWidth = 0
+        resultView.update(with: lineResults, textView: calcTextView)
+    }
+
+    // MARK: - Toolbar Buttons (Notes list, +, and ≡ in titlebar area)
 
     private func setupTitlebarAccessory() {
         guard let window = window else { return }
 
-        // Make titlebar blend with content for seamless look
         window.titlebarAppearsTransparent = true
 
-        // Create buttons in the titlebar using standardWindowButton positioning
         let buttonStack = NSStackView()
         buttonStack.orientation = .horizontal
-        buttonStack.spacing = 4
+        buttonStack.spacing = 6
         buttonStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let listBtn = NSButton()
+        if let listImg = NSImage(systemSymbolName: "list.bullet", accessibilityDescription: "Notes") {
+            listBtn.image = listImg
+        } else {
+            listBtn.title = "☰"
+        }
+        listBtn.bezelStyle = .recessed
+        listBtn.isBordered = false
+        listBtn.contentTintColor = .secondaryLabelColor
+        listBtn.target = self
+        listBtn.action = #selector(notesButtonClicked)
+        listBtn.toolTip = "Notes (⌘L)"
+        listBtn.setAccessibilityIdentifier("notesListButton")
+        self.notesButton = listBtn
 
         let newButton = NSButton(title: "+", target: self, action: #selector(newSessionClicked))
         newButton.bezelStyle = .recessed
         newButton.font = NSFont.systemFont(ofSize: 16, weight: .medium)
         newButton.isBordered = false
         newButton.contentTintColor = .secondaryLabelColor
-        newButton.toolTip = "New Session (⌘N)"
+        newButton.toolTip = "New Note (⌘N)"
 
         let menuButton = NSButton(title: "≡", target: self, action: #selector(menuButtonClicked(_:)))
         menuButton.bezelStyle = .recessed
@@ -258,10 +340,10 @@ final class CalculatorWindowController: NSWindowController {
         menuButton.contentTintColor = .secondaryLabelColor
         menuButton.toolTip = "More Options"
 
+        buttonStack.addArrangedSubview(listBtn)
         buttonStack.addArrangedSubview(newButton)
         buttonStack.addArrangedSubview(menuButton)
 
-        // Add to the titlebar area (above content)
         if let titlebarView = window.standardWindowButton(.closeButton)?.superview {
             titlebarView.addSubview(buttonStack)
             NSLayoutConstraint.activate([
@@ -271,8 +353,12 @@ final class CalculatorWindowController: NSWindowController {
         }
     }
 
+    @objc private func notesButtonClicked() {
+        toggleNotesPopover()
+    }
+
     @objc private func newSessionClicked() {
-        clearDocument()
+        createNewNote()
     }
 
     @objc private func menuButtonClicked(_ sender: NSButton) {
@@ -284,7 +370,6 @@ final class CalculatorWindowController: NSWindowController {
         menu.addItem(NSMenuItem(title: "Export...", action: #selector(exportDocument), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Copy All to Clipboard", action: #selector(copyAllToClipboard), keyEquivalent: ""))
 
-        // Show menu below the button (convert to window coords for precise positioning)
         let buttonBottomRight = sender.convert(NSPoint(x: sender.bounds.width, y: sender.bounds.height), to: nil)
         let screenPoint = sender.window?.convertPoint(toScreen: buttonBottomRight) ?? .zero
         menu.popUp(positioning: nil, at: NSPoint(x: screenPoint.x - menu.size.width, y: screenPoint.y), in: nil)
@@ -292,6 +377,76 @@ final class CalculatorWindowController: NSWindowController {
 
     @objc private func openPreferences() {
         (NSApp.delegate as? AppDelegate)?.showPreferences()
+    }
+
+    // MARK: - Notes Popover (`⌘L`)
+
+    func toggleNotesPopover() {
+        documentController.flushPendingSave()
+
+        if let popover = notesPopover, popover.isShown {
+            popover.performClose(nil)
+            return
+        }
+
+        let controller = NotesListPopoverController(documentController: documentController)
+        controller.onSelectNote = { [weak self] note in
+            self?.selectNote(id: note.id)
+        }
+        controller.onCreateNote = { [weak self] in
+            self?.createNewNote()
+        }
+        controller.onDeleteNote = { [weak self] note in
+            self?.deleteNote(id: note.id)
+        }
+
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = controller
+        popover.contentSize = NSSize(width: 310, height: 360)
+
+        controller.onClose = { [weak popover] in
+            popover?.performClose(nil)
+        }
+
+        self.notesPopoverController = controller
+        self.notesPopover = popover
+
+        if let anchor = notesButton, anchor.window != nil {
+            popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+        } else if let contentView = window?.contentView {
+            let rect = NSRect(x: contentView.bounds.maxX - 40, y: contentView.bounds.maxY - 4, width: 1, height: 1)
+            popover.show(relativeTo: rect, of: contentView, preferredEdge: .minY)
+        }
+    }
+
+    func createNewNote() {
+        documentController.flushPendingSave()
+        _ = documentController.createNote(initialContent: "")
+        engine.context.reset()
+        calcTextView.string = ""
+        calcTextView.documentVariables = []
+        lineResults = []
+        resultView.update(with: [], textView: calcTextView)
+        totalBar.update(totalText: "")
+        window?.makeFirstResponder(calcTextView)
+    }
+
+    func selectNote(id: String) {
+        let content = documentController.loadNote(id: id)
+        calcTextView.string = content
+        evaluateAndRefresh(content, save: false)
+        window?.makeFirstResponder(calcTextView)
+    }
+
+    func deleteNote(id: String) {
+        let wasActive = (documentController.activeNoteID == id)
+        documentController.deleteNote(id: id)
+        if wasActive {
+            let content = documentController.loadCurrent()
+            calcTextView.string = content
+            evaluateAndRefresh(content, save: false)
+        }
     }
 
     // MARK: - Export
@@ -372,11 +527,9 @@ final class CalculatorWindowController: NSWindowController {
         engine.formatter.maxDecimalPlaces = Settings.shared.precision
         engine.formatter.dateFormatString = Settings.shared.dateFormat
         totalBar.isHidden = !Settings.shared.showTotalBar
+        resultView.customWidth = Settings.shared.resultPaneWidth
 
-        // Update font
         updateFont()
-
-        // Re-evaluate so results reflect new formatting
         reevaluateCurrentDocument()
     }
 
@@ -406,11 +559,10 @@ final class CalculatorWindowController: NSWindowController {
         totalBar.update(totalText: "")
     }
 
-    /// Copy the result of the current line to the clipboard.
+    /// Copy the result of the current line to the clipboard (dual-format: display + parsable).
     func copyCurrentResult() {
         guard let textView = calcTextView else { return }
 
-        // Determine which line the cursor is on
         let selectedRange = textView.selectedRange()
         let text = textView.string as NSString
         let lineRange = text.lineRange(for: NSRange(location: selectedRange.location, length: 0))
@@ -426,8 +578,11 @@ final class CalculatorWindowController: NSWindowController {
         let result = lineResults[lineIndex]
         guard !result.formatted.isEmpty else { return }
 
+        let parsable = result.parsableString.isEmpty ? result.formatted : result.parsableString
         NSPasteboard.general.clearContents()
+        NSPasteboard.general.declareTypes([.string, .gaussValue], owner: nil)
         NSPasteboard.general.setString(result.formatted, forType: .string)
+        NSPasteboard.general.setString(parsable, forType: .gaussValue)
         showCopyToast(result.formatted)
     }
 
@@ -439,7 +594,6 @@ final class CalculatorWindowController: NSWindowController {
     // MARK: - Keyboard Shortcuts
 
     override func keyDown(with event: NSEvent) {
-        // Shift+Cmd+C to copy current result
         if event.modifierFlags.contains([.shift, .command]),
            event.charactersIgnoringModifiers == "c" {
             copyCurrentResult()
@@ -453,7 +607,7 @@ final class CalculatorWindowController: NSWindowController {
 
 extension CalculatorWindowController: NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
-        // Hide instead of close (menu bar app behavior)
+        documentController.flushPendingSave()
         window?.orderOut(nil)
     }
 
@@ -467,15 +621,47 @@ extension CalculatorWindowController: NSWindowDelegate {
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        // Hide the window instead of closing
+        documentController.flushPendingSave()
         sender.orderOut(nil)
         return false
     }
 }
 
-// MARK: - EditorSplitView (utility)
+// MARK: - DividerDragView
 
-/// A view that holds both the text view area and result area side by side.
-private final class EditorSplitView: NSView {
-    override var isFlipped: Bool { true }
+/// Transparent hit-target strip centered on the vertical divider between the input editor
+/// and result column. Supports dragging to resize the result pane and double-clicking to
+/// reset back to adaptive width.
+private final class DividerDragView: NSView {
+    var onDrag: ((NSPoint) -> Void)?
+    var onDragEnd: (() -> Void)?
+    var onDoubleClick: (() -> Void)?
+
+    private var isDragging = false
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        addCursorRect(bounds, cursor: .resizeLeftRight)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            onDoubleClick?()
+            return
+        }
+        isDragging = true
+        NSCursor.resizeLeftRight.push()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard isDragging else { return }
+        onDrag?(event.locationInWindow)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard isDragging else { return }
+        isDragging = false
+        NSCursor.pop()
+        onDragEnd?()
+    }
 }

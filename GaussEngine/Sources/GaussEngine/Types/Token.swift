@@ -1,3 +1,5 @@
+import Foundation
+
 /// All token types the tokenizer can produce.
 public enum Token: Equatable {
     // Numbers
@@ -30,6 +32,38 @@ public enum Token: Equatable {
     case string(String)                 // "quoted string" for base64 etc.
     case hexColor(String)               // #FF5733
     case rgbColor(Int, Int, Int)        // rgb(255, 87, 51)
+}
+
+/// Semantic category assigned to each token for syntax highlighting and editor tooling.
+public enum TokenSemanticKind: Equatable {
+    case header
+    case comment
+    case label
+    case number
+    case unit
+    case currency
+    case function
+    case `operator`
+    case parenthesis
+    case keyword
+    case variable
+    case assignment
+    case string
+    case color
+}
+
+/// A token paired with its exact UTF-16 ``NSRange`` in the original line string
+/// and its resolved ``TokenSemanticKind``.
+public struct SpannedToken: Equatable {
+    public let token: Token
+    public let range: NSRange
+    public let kind: TokenSemanticKind
+
+    public init(token: Token, range: NSRange, kind: TokenSemanticKind) {
+        self.token = token
+        self.range = range
+        self.kind = kind
+    }
 }
 
 /// Arithmetic and bitwise operators.

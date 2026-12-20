@@ -1,6 +1,11 @@
 import Cocoa
 import GaussEngine
 
+extension NSPasteboard.PasteboardType {
+    /// Custom pasteboard type carrying a lossless, re-parsable value string for Gauss-to-Gauss paste.
+    static let gaussValue = NSPasteboard.PasteboardType("com.gauss.value")
+}
+
 /// Displays calculation results aligned to the right side, matching text view line positions.
 final class ResultView: NSView {
 
@@ -9,6 +14,9 @@ final class ResultView: NSView {
 
     /// Current scroll offset from the text scroll view.
     var scrollOffset: NSPoint = .zero
+
+    /// Custom user-dragged width (`0` means adaptive auto-sizing).
+    var customWidth: CGFloat = 0
 
     private var lineResults: [GaussEngine.LineResult] = []
     private var lineMetrics: [(y: CGFloat, height: CGFloat)] = []
@@ -35,7 +43,11 @@ final class ResultView: NSView {
         lineResults = results
         // Resize first and re-layout, so the editor re-wraps before we read its line metrics.
         let available = superview?.bounds.width ?? 0
-        widthConstraint?.constant = Self.width(for: results, available: available)
+        if customWidth > 0 {
+            widthConstraint?.constant = Self.clampedCustomWidth(customWidth, available: available)
+        } else {
+            widthConstraint?.constant = Self.width(for: results, available: available)
+        }
         superview?.layoutSubtreeIfNeeded()
         lineMetrics = textView.lineMetrics()
         textContainerInset = textView.textContainerInset
@@ -44,11 +56,18 @@ final class ResultView: NSView {
         announceResultsIfNeeded(results)
     }
 
-    private static let minWidth: CGFloat = 48
+    static let minWidth: CGFloat = 48
     private static let maxWidth: CGFloat = 280
     private static let horizontalPadding: CGFloat = 16
-    /// Results never take more than this share of the window; longer values truncate with "…".
+    /// Results never take more than this share of the window in adaptive mode; longer values truncate with "…".
     private static let maxShareOfWindow: CGFloat = 0.45
+    /// Maximum share of window width allowed when user manually drags the divider.
+    static let maxCustomShareOfWindow: CGFloat = 0.60
+
+    static func clampedCustomWidth(_ desired: CGFloat, available: CGFloat) -> CGFloat {
+        let upper = available > 0 ? max(minWidth, floor(available * maxCustomShareOfWindow)) : max(minWidth, desired)
+        return min(upper, max(minWidth, round(desired)))
+    }
 
     private static func width(for results: [GaussEngine.LineResult], available: CGFloat) -> CGFloat {
         let font = Theme.monoFont
@@ -215,8 +234,11 @@ final class ResultView: NSView {
         clickHighlightWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: workItem)
 
+        let parsable = result.parsableString.isEmpty ? result.formatted : result.parsableString
         NSPasteboard.general.clearContents()
+        NSPasteboard.general.declareTypes([.string, .gaussValue], owner: nil)
         NSPasteboard.general.setString(result.formatted, forType: .string)
+        NSPasteboard.general.setString(parsable, forType: .gaussValue)
         onResultCopied?(result.formatted)
     }
 

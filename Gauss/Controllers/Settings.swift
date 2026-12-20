@@ -19,6 +19,8 @@ final class Settings {
         case showTotalBar
         case currencyUpdateInterval
         case appearanceMode
+        case resultPaneWidth
+        case showInDock
     }
 
     // MARK: - Properties
@@ -86,6 +88,25 @@ final class Settings {
     var appearanceMode: String {
         get { defaults.string(forKey: Key.appearanceMode.rawValue) ?? "system" }
         set { defaults.set(newValue, forKey: Key.appearanceMode.rawValue); notify() }
+    }
+
+    /// Custom result pane width in points (`0` means adaptive auto-width).
+    var resultPaneWidth: CGFloat {
+        get {
+            let val = defaults.double(forKey: Key.resultPaneWidth.rawValue)
+            return val > 0 ? CGFloat(val) : 0
+        }
+        set {
+            let sanitized = newValue > 0 ? newValue : 0
+            defaults.set(Double(sanitized), forKey: Key.resultPaneWidth.rawValue)
+            notify()
+        }
+    }
+
+    /// Whether Gauss appears in the Dock and Cmd+Tab switcher (default false = menu-bar only).
+    var showInDock: Bool {
+        get { defaults.bool(forKey: Key.showInDock.rawValue) }
+        set { defaults.set(newValue, forKey: Key.showInDock.rawValue); notify() }
     }
 
     // MARK: - Notification
