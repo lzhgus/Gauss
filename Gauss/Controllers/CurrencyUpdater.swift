@@ -60,14 +60,14 @@ final class CurrencyUpdater {
             var fullRates = rates
             fullRates["USD"] = 1.0
 
-            // Update converter and record timestamp
+            // Update converter (thread-safe via NSLock)
             self.currencyConverter.updateRates(fullRates)
-            self.lastUpdateDate = Date()
 
             // Cache to disk for offline use
             try? data.write(to: self.cacheFile)
 
             DispatchQueue.main.async {
+                self.lastUpdateDate = Date()
                 self.onRatesUpdated?("Updated just now")
             }
         }.resume()

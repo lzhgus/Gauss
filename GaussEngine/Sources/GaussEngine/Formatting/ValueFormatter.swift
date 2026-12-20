@@ -1,5 +1,61 @@
 import Foundation
 
+/// Thread-safe cache for reusable `NumberFormatter` and `DateFormatter` instances.
+/// Both formatting lookup and `.string(from:)` execution are lock-guarded because
+/// Foundation formatters are not thread-safe for concurrent use.
+private final class FormatterCache: @unchecked Sendable {
+    struct NumberKey: Hashable {
+        let minFractionDigits: Int
+        let maxFractionDigits: Int
+    }
+
+    static let shared = FormatterCache()
+
+    private let lock = NSLock()
+    private var numberFormatters: [NumberKey: NumberFormatter] = [:]
+    private var dateFormatters: [String: DateFormatter] = [:]
+
+    func formatNumber(_ value: NSNumber, minFractionDigits: Int, maxFractionDigits: Int) -> String? {
+        let key = NumberKey(
+            minFractionDigits: max(0, minFractionDigits),
+            maxFractionDigits: max(0, maxFractionDigits)
+        )
+        lock.lock()
+        defer { lock.unlock() }
+
+        let formatter: NumberFormatter
+        if let cached = numberFormatters[key] {
+            formatter = cached
+        } else {
+            let created = NumberFormatter()
+            created.numberStyle = .decimal
+            created.minimumFractionDigits = key.minFractionDigits
+            created.maximumFractionDigits = key.maxFractionDigits
+            created.groupingSeparator = ","
+            created.decimalSeparator = "."
+            numberFormatters[key] = created
+            formatter = created
+        }
+        return formatter.string(from: value)
+    }
+
+    func formatDate(_ date: Date, format: String) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let formatter: DateFormatter
+        if let cached = dateFormatters[format] {
+            formatter = cached
+        } else {
+            let created = DateFormatter()
+            created.dateFormat = format
+            dateFormatters[format] = created
+            formatter = created
+        }
+        return formatter.string(from: date)
+    }
+}
+
 public struct ValueFormatter {
     private let definitions: DefinitionLoader?
 
@@ -68,21 +124,18 @@ public struct ValueFormatter {
     private func formatNumber(_ n: Double) -> String {
         if n == n.rounded() && abs(n) < 1e15 {
             // Integer — no decimal point
-            let formatter = NumberFormatter()
-            formatter.numberStyle = .decimal
-            formatter.maximumFractionDigits = 0
-            formatter.groupingSeparator = ","
-            formatter.decimalSeparator = "."
-            return formatter.string(from: NSNumber(value: n)) ?? String(Int(n))
+            return FormatterCache.shared.formatNumber(
+                NSNumber(value: n),
+                minFractionDigits: 0,
+                maxFractionDigits: 0
+            ) ?? String(Int(n))
         }
         // Decimal — up to maxDecimalPlaces digits, trim trailing zeros
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.maximumFractionDigits = maxDecimalPlaces
-        formatter.minimumFractionDigits = 0  // trim trailing zeros
-        formatter.groupingSeparator = ","
-        formatter.decimalSeparator = "."
-        return formatter.string(from: NSNumber(value: n)) ?? String(n)
+        return FormatterCache.shared.formatNumber(
+            NSNumber(value: n),
+            minFractionDigits: 0,
+            maxFractionDigits: maxDecimalPlaces
+        ) ?? String(n)
     }
 
     // MARK: - Currency Formatting
@@ -97,13 +150,11 @@ public struct ValueFormatter {
         // Respect maxDecimalPlaces while keeping fiat-friendly trailing zeros up to 2 digits
         // (e.g., $7.30 stays $7.30 even at precision 4, while $0.0067 keeps 4 decimal places).
         let minDigits = min(2, maxDigits)
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.maximumFractionDigits = maxDigits
-        formatter.minimumFractionDigits = minDigits
-        formatter.groupingSeparator = ","
-        formatter.decimalSeparator = "."
-        let formatted = formatter.string(from: NSNumber(value: amount)) ?? String(amount)
+        let formatted = FormatterCache.shared.formatNumber(
+            NSNumber(value: amount),
+            minFractionDigits: minDigits,
+            maxFractionDigits: maxDigits
+        ) ?? String(amount)
         let result = "\(symbol)\(formatted)"
         // Strip all-zero fractional suffix after rounding (e.g., 7.001 → $7, 7.04 at precision 1 → $7)
         if minDigits > 0 {
@@ -118,9 +169,7 @@ public struct ValueFormatter {
     // MARK: - Date Formatting
 
     private func formatDate(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = dateFormatString
-        return formatter.string(from: date)
+        FormatterCache.shared.formatDate(date, format: dateFormatString)
     }
 
     // MARK: - Color Formatting
@@ -201,11 +250,10 @@ public struct ValueFormatter {
     }
 
     private func formatWithCommas(_ n: Int) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.maximumFractionDigits = 0
-        formatter.groupingSeparator = ","
-        formatter.decimalSeparator = "."
-        return formatter.string(from: NSNumber(value: n)) ?? String(n)
+        FormatterCache.shared.formatNumber(
+            NSNumber(value: n),
+            minFractionDigits: 0,
+            maxFractionDigits: 0
+        ) ?? String(n)
     }
 }

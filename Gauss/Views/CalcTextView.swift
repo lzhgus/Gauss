@@ -12,6 +12,9 @@ final class CalcTextView: NSTextView {
     /// Completion provider from GaussEngine (set by CalculatorWindowController).
     var completionProvider: CompletionProvider?
 
+    /// Variable names currently defined in the active document for ghost completion.
+    var documentVariables: [String] = []
+
     // MARK: - Ghost Completion State
 
     /// The current ghost suggestion (nil if none).
@@ -119,8 +122,8 @@ final class CalcTextView: NSTextView {
         let partial = text.substring(with: partialRange)
         guard partial.count >= 2 else { return }
 
-        // Get the best completion
-        let suggestions = provider.completions(for: partial, limit: 1)
+        // Get the best completion (prioritizing variables defined in the current document)
+        let suggestions = provider.completions(for: partial, variables: documentVariables, limit: 1)
         guard let best = suggestions.first else { return }
 
         // The ghost shows only the remaining characters
@@ -259,9 +262,40 @@ final class CalcTextView: NSTextView {
         clearGhost()
     }
 
+    // MARK: - Surround with Parentheses
+
+    /// Wraps the current non-empty selection in `(...)`, keeping the inner text selected
+    /// and routing through `shouldChangeText` / `didChangeText` for full Undo support.
+    @discardableResult
+    func surroundSelectionWithParentheses() -> Bool {
+        let range = selectedRange()
+        guard range.length > 0, let storage = textStorage else { return false }
+        let fullNS = storage.string as NSString
+        guard NSMaxRange(range) <= fullNS.length else { return false }
+
+        let selectedText = fullNS.substring(with: range)
+        let wrapped = "(\(selectedText))"
+
+        clearGhost()
+        guard shouldChangeText(in: range, replacementString: wrapped) else { return false }
+        storage.replaceCharacters(in: range, with: wrapped)
+        didChangeText()
+        setSelectedRange(NSRange(location: range.location + 1, length: range.length))
+        return true
+    }
+
     // MARK: - Key Handling
 
     override func keyDown(with event: NSEvent) {
+        // Surround non-empty selection with parentheses when typing '('
+        if !event.modifierFlags.contains(.command),
+           !event.modifierFlags.contains(.control),
+           event.characters == "(",
+           selectedRange().length > 0,
+           surroundSelectionWithParentheses() {
+            return
+        }
+
         // Tab accepts ghost suggestion
         if event.keyCode == 48 /* Tab */ && ghostSuggestion != nil {
             acceptGhost()

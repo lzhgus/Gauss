@@ -5,15 +5,24 @@ import Foundation
 public final class Context {
     /// User-defined variables (case-insensitive keys).
     private var variableStore: [String: Value] = [:]
+    /// Preserves the most recent display casing of each defined variable name.
+    private var variableNames: [String: String] = [:]
 
     /// Set a variable (case-insensitive).
     public func setVariable(_ name: String, _ value: Value) {
-        variableStore[name.lowercased()] = value
+        let key = name.lowercased()
+        variableStore[key] = value
+        variableNames[key] = name
     }
 
     /// Get a variable (case-insensitive).
     public func getVariable(_ name: String) -> Value? {
         variableStore[name.lowercased()]
+    }
+
+    /// Names of all variables currently defined in this context (sorted case-insensitively).
+    public var definedVariableNames: [String] {
+        variableNames.values.sorted { $0.lowercased() < $1.lowercased() }
     }
 
     /// Results for each line index.
@@ -106,9 +115,28 @@ public final class Context {
         }
     }
 
+    /// Sum all numbers, currencies and units across all evaluated lines in `lineResults`.
+    /// Uses the same currency/unit conversion rules as ``sum(convert:)``.
+    /// Returns `.undefined` when there are no summable values.
+    public func total(convert: (Value, Value) -> Double?) -> Value {
+        let values = lineResults.keys.sorted().compactMap { lineResults[$0] }.filter {
+            switch $0 {
+            case .number, .currency, .unit: return true
+            default: return false
+            }
+        }
+        guard !values.isEmpty else { return .undefined }
+
+        if let total = convertedTotal(values, convert: convert) {
+            return total
+        }
+        return .number(values.compactMap(\.numericValue).reduce(0, +))
+    }
+
     /// Clears all state.
     public func reset() {
         variableStore.removeAll()
+        variableNames.removeAll()
         lineResults.removeAll()
         currentLineIndex = 0
     }

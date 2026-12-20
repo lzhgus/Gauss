@@ -6,8 +6,9 @@ import GaussEngine
 final class CalculatorWindowController: NSWindowController {
 
     private let engine: GaussEngine
-    private var calcTextView: CalcTextView!
-    private var resultView: ResultView!
+    private(set) var calcTextView: CalcTextView!
+    private(set) var resultView: ResultView!
+    private(set) var totalBar: TotalBar!
     private var lineResults: [GaussEngine.LineResult] = []
     private let syntaxHighlighter = SyntaxHighlighter()
     private let documentController = DocumentController()
@@ -133,6 +134,7 @@ final class CalculatorWindowController: NSWindowController {
         // Main vertical stack: editor area + total bar
         let mainStack = NSStackView()
         mainStack.orientation = .vertical
+        mainStack.alignment = .width
         mainStack.spacing = 0
         mainStack.translatesAutoresizingMaskIntoConstraints = false
         visualEffect.addSubview(mainStack)
@@ -147,6 +149,15 @@ final class CalculatorWindowController: NSWindowController {
         // Editor area: CalcTextView (left) + ResultView (right) sharing a scroll
         let editorContainer = setupEditorArea()
         mainStack.addArrangedSubview(editorContainer)
+
+        // Bottom total bar
+        totalBar = TotalBar()
+        totalBar.translatesAutoresizingMaskIntoConstraints = false
+        totalBar.onTotalCopied = { [weak self] formatted in
+            self?.showCopyToast(formatted)
+        }
+        totalBar.isHidden = !Settings.shared.showTotalBar
+        mainStack.addArrangedSubview(totalBar)
 
         // The editor area should fill available space
         editorContainer.setContentHuggingPriority(.defaultLow, for: .vertical)
@@ -321,13 +332,21 @@ final class CalculatorWindowController: NSWindowController {
     // MARK: - Text Changed Handler
 
     private func handleTextChanged(_ text: String) {
+        evaluateAndRefresh(text, save: true)
+    }
+
+    private func evaluateAndRefresh(_ text: String, save: Bool) {
         guard !isEvaluating else { return } // prevent reentrancy from syntax highlighting
         isEvaluating = true
         defer { isEvaluating = false }
 
-        documentController.scheduleSave(content: text)
+        if save {
+            documentController.scheduleSave(content: text)
+        }
         lineResults = engine.evaluateDocument(text)
+        calcTextView.documentVariables = engine.definedVariableNames
         resultView.update(with: lineResults, textView: calcTextView)
+        totalBar.update(totalText: engine.formatter.format(engine.documentTotal()))
         syntaxHighlighter.apply(to: calcTextView.textStorage!, results: lineResults)
     }
 
@@ -341,17 +360,24 @@ final class CalculatorWindowController: NSWindowController {
 
     // MARK: - Public API
 
+    /// Re-evaluates the current document text and refreshes ResultView, TotalBar,
+    /// document variables, and syntax highlighting (e.g., after live currency rate updates).
+    func reevaluateCurrentDocument() {
+        guard let textView = calcTextView else { return }
+        evaluateAndRefresh(textView.string, save: false)
+    }
+
     /// Apply current Settings to the engine formatter and re-evaluate.
     func applySettings() {
         engine.formatter.maxDecimalPlaces = Settings.shared.precision
         engine.formatter.dateFormatString = Settings.shared.dateFormat
+        totalBar.isHidden = !Settings.shared.showTotalBar
 
         // Update font
         updateFont()
 
         // Re-evaluate so results reflect new formatting
-        let text = calcTextView.string
-        handleTextChanged(text)
+        reevaluateCurrentDocument()
     }
 
     /// Update font size in text view and result view.
@@ -372,9 +398,12 @@ final class CalculatorWindowController: NSWindowController {
 
     func clearDocument() {
         _ = documentController.archiveAndClear()
+        engine.context.reset()
         calcTextView.string = ""
+        calcTextView.documentVariables = []
         lineResults = []
         resultView.update(with: [], textView: calcTextView)
+        totalBar.update(totalText: "")
     }
 
     /// Copy the result of the current line to the clipboard.

@@ -16,6 +16,7 @@ final class Settings {
         case alwaysOnTop
         case launchAtLogin
         case showWindowAtLaunch
+        case showTotalBar
         case currencyUpdateInterval
         case appearanceMode
     }
@@ -64,6 +65,12 @@ final class Settings {
     var showWindowAtLaunch: Bool {
         get { defaults.object(forKey: Key.showWindowAtLaunch.rawValue) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Key.showWindowAtLaunch.rawValue); notify() }
+    }
+
+    /// Whether the bottom total bar is visible (default true).
+    var showTotalBar: Bool {
+        get { defaults.object(forKey: Key.showTotalBar.rawValue) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Key.showTotalBar.rawValue); notify() }
     }
 
     /// Interval between currency rate updates, in seconds (default 4 hours).

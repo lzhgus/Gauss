@@ -98,6 +98,20 @@ enum Theme {
             : NSColor(red: 147/255, green: 51/255, blue: 234/255, alpha: 1)  // #9333ea
     }
 
+    // MARK: - Result Row Highlights
+
+    static var resultHoverBackground: NSColor {
+        isDark
+            ? NSColor(white: 1.0, alpha: 0.08)
+            : NSColor(white: 0.0, alpha: 0.06)
+    }
+
+    static var resultClickBackground: NSColor {
+        isDark
+            ? NSColor(white: 1.0, alpha: 0.16)
+            : NSColor(white: 0.0, alpha: 0.12)
+    }
+
     // MARK: - TotalBar
 
     static var totalBarBackground: NSColor {

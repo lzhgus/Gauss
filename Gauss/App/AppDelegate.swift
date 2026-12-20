@@ -53,10 +53,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         calculatorWindow = CalculatorWindowController(engine: engine)
         debugLog("CalculatorWindowController created")
 
-        // Create the currency updater and hook it up to the menu bar
+        // Create the currency updater and hook it up to the menu bar & calculator window
         currencyUpdater = CurrencyUpdater(currencyConverter: engine.currencyConverter)
         currencyUpdater.onRatesUpdated = { [weak self] statusText in
             self?.menuBarController.updateCurrencyStatus(statusText)
+            if statusText != "Offline" {
+                self?.calculatorWindow.reevaluateCurrentDocument()
+            }
         }
         debugLog("CurrencyUpdater created")
 

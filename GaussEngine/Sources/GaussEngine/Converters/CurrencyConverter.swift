@@ -3,12 +3,26 @@ import Foundation
 /// Converts between currencies using exchange rates relative to USD.
 /// Ships with static stub rates; call `updateRates(_:)` to supply live rates.
 public final class CurrencyConverter {
+    private let lock = NSLock()
+    private var _rates: [String: Double]
+
     /// Map from currency code (e.g., "USD") to rate relative to USD.
-    public var rates: [String: Double]
+    public var rates: [String: Double] {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return _rates
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            _rates = newValue
+        }
+    }
 
     public init() {
         // Static rates for testing
-        rates = [
+        _rates = [
             "USD": 1.0,
             "EUR": 0.92,
             "GBP": 0.79,
@@ -30,12 +44,18 @@ public final class CurrencyConverter {
     /// Convert an amount from one currency to another.
     /// Returns nil if either currency code is unknown.
     public func convert(_ amount: Double, from: String, to: String) -> Double? {
-        guard let fromRate = rates[from], let toRate = rates[to] else { return nil }
+        lock.lock()
+        let fromRate = _rates[from]
+        let toRate = _rates[to]
+        lock.unlock()
+        guard let fromRate = fromRate, let toRate = toRate else { return nil }
         return amount / fromRate * toRate
     }
 
     /// Replace all rates with new values.
     public func updateRates(_ newRates: [String: Double]) {
-        rates = newRates
+        lock.lock()
+        _rates = newRates
+        lock.unlock()
     }
 }

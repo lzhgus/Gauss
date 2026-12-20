@@ -21,8 +21,20 @@ public indirect enum Expression: Equatable {
     /// `20% of what is 30cm` — reverse percentage lookup.
     case percentOfWhatIs(Double, Expression)
 
-    /// `75 is what % of 600` — what percentage is X of Y.
+    /// `20% on what is 120` — reverse percentage on lookup: Y / (1 + X/100).
+    case percentOnWhatIs(Double, Expression)
+
+    /// `20% off what is 80` — reverse percentage off lookup: Y / (1 - X/100).
+    case percentOffWhatIs(Double, Expression)
+
+    /// `75 is what % of 600` or `75 as a % of 600` — what percentage is X of Y.
     case whatPercentOf(Expression, Expression)
+
+    /// `120 as a % on 100` — percentage increase from B to A: ((A - B) / B) * 100.
+    case asPercentOn(Expression, Expression)
+
+    /// `80 as a % off 100` — percentage decrease from B to A: ((B - A) / B) * 100.
+    case asPercentOff(Expression, Expression)
 
     /// `90 is 10% off what` — reverse percentage off lookup.
     case isPercentOffWhat(Expression, Double)

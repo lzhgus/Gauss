@@ -116,22 +116,70 @@ public struct Matcher {
 
     // MARK: - Reverse Percentage Patterns
 
-    /// Matches reverse percentage patterns:
+    /// Matches reverse percentage and percentage-comparison patterns:
+    ///  - `X% of what is Y` → percentOfWhatIs
+    ///  - `X% on what is Y` → percentOnWhatIs
+    ///  - `X% off what is Y` → percentOffWhatIs
+    ///  - `A as [a] % of B` → whatPercentOf
+    ///  - `A as [a] % on B` → asPercentOn
+    ///  - `A as [a] % off B` → asPercentOff
     ///  - `X is what % of Y` → whatPercentOf
     ///  - `X is Y% off what` → isPercentOffWhat
-    ///  - `X% of what is Y` → percentOfWhatIs
     private func tryReversePercentage(_ tokens: [Token]) -> Expression? {
-        // Pattern 1: "X% of what is Y"
-        // Tokens: percentage(X), keyword(.of), identifier("what"), identifier("is"), ...expr...
+        // Pattern 1: "X% of/on/off what is Y"
+        // Tokens: percentage(X), keyword(.of/.on/.off), identifier("what"), identifier("is"), ...expr...
         if tokens.count >= 5,
            case .percentage(let pct) = tokens[0],
-           case .keyword(.of) = tokens[1],
            case .identifier(let w2) = tokens[2], w2.lowercased() == "what",
            case .identifier(let w3) = tokens[3], w3.lowercased() == "is" {
             let restTokens = Array(tokens.dropFirst(4))
             var parser = ExpressionParser(tokens: restTokens, definitions: definitions)
-            guard let expr = parser.parseExpression(minPrecedence: 0) else { return nil }
-            return .percentOfWhatIs(pct, expr)
+            switch tokens[1] {
+            case .keyword(.of):
+                guard let expr = parser.parseExpression(minPrecedence: 0) else { return nil }
+                return .percentOfWhatIs(pct, expr)
+            case .keyword(.on):
+                guard let expr = parser.parseExpression(minPrecedence: 0) else { return nil }
+                return .percentOnWhatIs(pct, expr)
+            case .keyword(.off):
+                guard let expr = parser.parseExpression(minPrecedence: 0) else { return nil }
+                return .percentOffWhatIs(pct, expr)
+            default:
+                break
+            }
+        }
+
+        // Pattern 2: "A as [a] % of/on/off B"
+        for i in 0..<tokens.count {
+            if case .keyword(.as) = tokens[i], i > 0 {
+                var cursor = i + 1
+                if cursor < tokens.count,
+                   case .identifier(let article) = tokens[cursor],
+                   article.lowercased() == "a" {
+                    cursor += 1
+                }
+                if cursor + 2 < tokens.count,
+                   case .op(.mod) = tokens[cursor] {
+                    let modeToken = tokens[cursor + 1]
+                    let lhsTokens = Array(tokens[0..<i])
+                    let rhsTokens = Array(tokens[(cursor + 2)...])
+                    guard !lhsTokens.isEmpty, !rhsTokens.isEmpty else { continue }
+                    var lhsParser = ExpressionParser(tokens: lhsTokens, definitions: definitions)
+                    var rhsParser = ExpressionParser(tokens: rhsTokens, definitions: definitions)
+                    guard let lhs = lhsParser.parseExpression(minPrecedence: 0),
+                          let rhs = rhsParser.parseExpression(minPrecedence: 0) else { continue }
+                    switch modeToken {
+                    case .keyword(.of):
+                        return .whatPercentOf(lhs, rhs)
+                    case .keyword(.on):
+                        return .asPercentOn(lhs, rhs)
+                    case .keyword(.off):
+                        return .asPercentOff(lhs, rhs)
+                    default:
+                        break
+                    }
+                }
+            }
         }
 
         // Find "is" token position for the next two patterns
@@ -144,7 +192,7 @@ public struct Matcher {
         }
         guard let isIdx = isIndex, isIdx > 0 else { return nil }
 
-        // Pattern 2: "X is what % of Y"
+        // Pattern 3: "X is what % of Y"
         // Tokens: ...expr..., identifier("is"), identifier("what"), op(.mod), keyword(.of), ...expr...
         if isIdx + 4 <= tokens.count,
            case .identifier(let w1) = tokens[isIdx + 1], w1.lowercased() == "what",
@@ -160,7 +208,7 @@ public struct Matcher {
             return .whatPercentOf(lhs, rhs)
         }
 
-        // Pattern 3: "X is Y% off what"
+        // Pattern 4: "X is Y% off what"
         // Tokens: ...expr..., identifier("is"), percentage(Y), keyword(.off), identifier("what")
         if isIdx + 3 < tokens.count,
            case .percentage(let pct) = tokens[isIdx + 1],
@@ -418,14 +466,72 @@ private struct ExpressionParser {
     mutating func parseExpression(minPrecedence: Int) -> Expression? {
         guard var left = parseAtom() else { return nil }
 
-        while let (op, prec, rightAssoc) = currentBinaryOp(), prec >= minPrecedence {
-            advance() // consume operator token
-            let nextMin = rightAssoc ? prec : prec + 1
-            guard let right = parseExpression(minPrecedence: nextMin) else { return left }
-            left = .arithmetic(left, op, right)
+        while true {
+            if let (op, prec, rightAssoc) = currentBinaryOp(), prec >= minPrecedence {
+                advance() // consume operator token
+                let nextMin = rightAssoc ? prec : prec + 1
+                guard let right = parseExpression(minPrecedence: nextMin) else { return left }
+                left = .arithmetic(left, op, right)
+            } else if 1 >= minPrecedence, canImplicitlyMultiply() {
+                // Implicit multiplication (e.g., 2(3+4), (2)(3), (1+2)3, 2pi, 2sqrt(4))
+                guard let right = parseExpression(minPrecedence: 2) else { return left }
+                left = .arithmetic(left, .multiply, right)
+            } else {
+                break
+            }
         }
 
         return left
+    }
+
+    /// Determines whether the current token should implicitly multiply with the previous atom.
+    private func canImplicitlyMultiply() -> Bool {
+        guard pos > 0, let curr = current else { return false }
+        let prev = tokens[pos - 1]
+
+        switch curr {
+        case .leftParen:
+            switch prev {
+            case .number, .hexNumber, .binaryNumber, .octalNumber, .currency, .percentage, .rightParen, .identifier:
+                return true
+            default:
+                return false
+            }
+
+        case .number, .hexNumber, .binaryNumber, .octalNumber, .currency, .percentage:
+            if case .rightParen = prev {
+                return true
+            }
+            return false
+
+        case .identifier(let name):
+            let validPrev: Bool
+            switch prev {
+            case .number, .hexNumber, .binaryNumber, .octalNumber, .currency, .rightParen:
+                validPrev = true
+            default:
+                validPrev = false
+            }
+            guard validPrev else { return false }
+            return isImplicitMultiplyIdentifier(name)
+
+        default:
+            return false
+        }
+    }
+
+    /// Returns true for identifiers that support implicit multiplication after a number or `)`
+    /// (built-in math constants and known function calls), avoiding conflicts with units/currencies.
+    private func isImplicitMultiplyIdentifier(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        if lower == "pi" || lower == "e" {
+            return true
+        }
+        if case .leftParen = peek(offset: 1),
+           definitions.functions.contains(lower) || definitions.functions.contains(name) {
+            return true
+        }
+        return false
     }
 
     /// Returns the operator, its precedence, and whether it is right-associative,
