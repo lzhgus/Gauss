@@ -18,6 +18,8 @@ final class PreferencesWindowController: NSWindowController {
     private var showWindowAtLaunchCheckbox: NSButton!
     private var showInDockCheckbox: NSButton!
     private var currencyIntervalPopUp: NSPopUpButton!
+    private var notesFolderLabel: NSTextField!
+    private var resetNotesFolderButton: NSButton!
 
     // MARK: - Date Format Options
 
@@ -183,6 +185,32 @@ final class PreferencesWindowController: NSWindowController {
         currencyIntervalPopUp.action = #selector(currencyIntervalChanged)
         mainStack.addArrangedSubview(makeRow(label: "Currency Update:", control: currencyIntervalPopUp, controlWidth: 150))
 
+        // Notes Folder row (sync directory)
+        notesFolderLabel = NSTextField(labelWithString: "Default")
+        notesFolderLabel.font = NSFont.systemFont(ofSize: 12)
+        notesFolderLabel.textColor = Theme.textSecondary
+        notesFolderLabel.lineBreakMode = .byTruncatingMiddle
+        notesFolderLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let chooseButton = NSButton(title: "Choose\u{2026}", target: self, action: #selector(chooseNotesFolderClicked))
+        chooseButton.bezelStyle = .rounded
+        chooseButton.controlSize = .small
+
+        resetNotesFolderButton = NSButton(title: "Reset", target: self, action: #selector(resetNotesFolderClicked))
+        resetNotesFolderButton.bezelStyle = .rounded
+        resetNotesFolderButton.controlSize = .small
+
+        let folderButtons = NSStackView(views: [chooseButton, resetNotesFolderButton])
+        folderButtons.orientation = .horizontal
+        folderButtons.spacing = 6
+        folderButtons.alignment = .centerY
+
+        let folderControlStack = NSStackView(views: [notesFolderLabel, folderButtons])
+        folderControlStack.orientation = .vertical
+        folderControlStack.alignment = .leading
+        folderControlStack.spacing = 4
+        mainStack.addArrangedSubview(makeRow(label: "Notes Folder:", control: folderControlStack, controlWidth: 180))
+
         // Flexible spacer at bottom
         let spacer = NSView()
         spacer.translatesAutoresizingMaskIntoConstraints = false
@@ -253,6 +281,21 @@ final class PreferencesWindowController: NSWindowController {
         if let idx = currencyIntervalOptions.firstIndex(where: { $0.interval == settings.currencyUpdateInterval }) {
             currencyIntervalPopUp.selectItem(at: idx)
         }
+
+        updateNotesFolderUI()
+    }
+
+    private func updateNotesFolderUI() {
+        if let path = Settings.shared.customNotesFolder {
+            let folderName = URL(fileURLWithPath: path).lastPathComponent
+            notesFolderLabel.stringValue = folderName.isEmpty ? path : folderName
+            notesFolderLabel.toolTip = path
+            resetNotesFolderButton.isEnabled = true
+        } else {
+            notesFolderLabel.stringValue = "Default"
+            notesFolderLabel.toolTip = "~/Library/Application Support/Gauss/notes"
+            resetNotesFolderButton.isEnabled = false
+        }
     }
 
     // MARK: - Actions
@@ -315,5 +358,27 @@ final class PreferencesWindowController: NSWindowController {
         let idx = currencyIntervalPopUp.indexOfSelectedItem
         guard idx >= 0, idx < currencyIntervalOptions.count else { return }
         Settings.shared.currencyUpdateInterval = currencyIntervalOptions[idx].interval
+    }
+
+    @objc private func chooseNotesFolderClicked() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose Notes Sync Folder"
+        panel.message = "Select a folder (e.g., iCloud Drive, Dropbox, or Obsidian Vault) to store your .gauss notes."
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        if let current = Settings.shared.customNotesFolder {
+            panel.directoryURL = URL(fileURLWithPath: current, isDirectory: true)
+        }
+
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Settings.shared.customNotesFolder = url.path
+        updateNotesFolderUI()
+    }
+
+    @objc private func resetNotesFolderClicked() {
+        Settings.shared.customNotesFolder = nil
+        updateNotesFolderUI()
     }
 }

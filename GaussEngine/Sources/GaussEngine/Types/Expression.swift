@@ -65,8 +65,11 @@ public indirect enum Expression: Equatable {
     /// Compound assignment: `price += 10`.
     case compoundAssignment(String, Operator, Expression)
 
-    /// Function call: `sqrt(144)`.
+    /// Function call: `sqrt(144)` or `tax($100)`.
     case functionCall(String, [Expression])
+
+    /// Inline user-defined function: `tax(x) = x * 1.08`, `bmi(w, h) = w / h^2`.
+    case functionDefinition(String, [String], Expression)
 
     /// Reference to a previously defined variable.
     case variableRef(String)
@@ -91,4 +94,24 @@ public enum SpecialToken: String, Equatable, CaseIterable {
     case tomorrow
     case yesterday
     case now
+}
+
+public extension SpecialToken {
+    /// Resolves English special tokens (case-insensitive) and Chinese natural-language aliases.
+    static func from(identifier name: String) -> SpecialToken? {
+        if let direct = SpecialToken(rawValue: name.lowercased()) {
+            return direct
+        }
+        switch name {
+        case "总和", "合计": return .sum
+        case "平均", "平均值": return .avg
+        case "总计": return .grandtotal
+        case "今天": return .today
+        case "明天": return .tomorrow
+        case "昨天": return .yesterday
+        case "现在": return .now
+        case "上一行": return .prev
+        default: return nil
+        }
+    }
 }

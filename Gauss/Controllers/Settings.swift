@@ -21,6 +21,7 @@ final class Settings {
         case appearanceMode
         case resultPaneWidth
         case showInDock
+        case customNotesFolder
     }
 
     // MARK: - Properties
@@ -107,6 +108,26 @@ final class Settings {
     var showInDock: Bool {
         get { defaults.bool(forKey: Key.showInDock.rawValue) }
         set { defaults.set(newValue, forKey: Key.showInDock.rawValue); notify() }
+    }
+
+    /// Optional custom folder path for storing/syncing `.gauss` notes (e.g. iCloud Drive / Dropbox / Obsidian Vault).
+    /// `nil` uses the default `~/Library/Application Support/Gauss/notes` directory.
+    var customNotesFolder: String? {
+        get {
+            guard let path = defaults.string(forKey: Key.customNotesFolder.rawValue),
+                  !path.isEmpty else {
+                return nil
+            }
+            return path
+        }
+        set {
+            if let path = newValue, !path.isEmpty {
+                defaults.set(path, forKey: Key.customNotesFolder.rawValue)
+            } else {
+                defaults.removeObject(forKey: Key.customNotesFolder.rawValue)
+            }
+            notify()
+        }
     }
 
     // MARK: - Notification

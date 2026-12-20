@@ -1,10 +1,100 @@
 import Foundation
 
+/// High-precision base-10 arithmetic helpers backed by Foundation `Decimal`.
+/// Eliminates common IEEE-754 binary floating-point artifacts (e.g. `0.1 + 0.2`, `19.99 * 100`)
+/// while transparently falling back to `Double` for non-finite values or Decimal range overflow.
+enum DecimalMath {
+    private static let posixLocale = Locale(identifier: "en_US_POSIX")
+
+    static func decimal(from value: Double) -> Decimal? {
+        guard value.isFinite else { return nil }
+        if value == 0 { return Decimal(0) }
+        return Decimal(string: String(value), locale: posixLocale)
+    }
+
+    static func double(from decimal: Decimal) -> Double? {
+        guard !decimal.isNaN else { return nil }
+        if decimal == 0 { return 0.0 }
+        guard let result = Double("\(decimal)"), result.isFinite else { return nil }
+        return result == 0 ? 0.0 : result
+    }
+
+    static func add(_ lhs: Double, _ rhs: Double) -> Double {
+        guard var dl = decimal(from: lhs), var dr = decimal(from: rhs) else {
+            return lhs + rhs
+        }
+        var res = Decimal()
+        let err = NSDecimalAdd(&res, &dl, &dr, .plain)
+        guard err == .noError || err == .lossOfPrecision, let out = double(from: res) else {
+            return lhs + rhs
+        }
+        return out
+    }
+
+    static func subtract(_ lhs: Double, _ rhs: Double) -> Double {
+        guard var dl = decimal(from: lhs), var dr = decimal(from: rhs) else {
+            return lhs - rhs
+        }
+        var res = Decimal()
+        let err = NSDecimalSubtract(&res, &dl, &dr, .plain)
+        guard err == .noError || err == .lossOfPrecision, let out = double(from: res) else {
+            return lhs - rhs
+        }
+        return out
+    }
+
+    static func multiply(_ lhs: Double, _ rhs: Double) -> Double {
+        guard var dl = decimal(from: lhs), var dr = decimal(from: rhs) else {
+            return lhs * rhs
+        }
+        var res = Decimal()
+        let err = NSDecimalMultiply(&res, &dl, &dr, .plain)
+        guard err == .noError || err == .lossOfPrecision, let out = double(from: res) else {
+            return lhs * rhs
+        }
+        return out
+    }
+
+    static func divide(_ lhs: Double, _ rhs: Double) -> Double {
+        guard rhs != 0 else {
+            return lhs >= 0 ? Double.infinity : -Double.infinity
+        }
+        guard var dl = decimal(from: lhs), var dr = decimal(from: rhs) else {
+            return lhs / rhs
+        }
+        var res = Decimal()
+        let err = NSDecimalDivide(&res, &dl, &dr, .plain)
+        guard err == .noError || err == .lossOfPrecision, let out = double(from: res) else {
+            return lhs / rhs
+        }
+        return out
+    }
+
+    static func sum(_ values: [Double]) -> Double {
+        var acc = Decimal(0)
+        for v in values {
+            guard var dv = decimal(from: v) else {
+                return values.reduce(0, +)
+            }
+            var next = Decimal()
+            let err = NSDecimalAdd(&next, &acc, &dv, .plain)
+            guard err == .noError || err == .lossOfPrecision else {
+                return values.reduce(0, +)
+            }
+            acc = next
+        }
+        return double(from: acc) ?? values.reduce(0, +)
+    }
+}
+
 /// Computes a ``Value`` result from an ``Expression`` AST node.
 ///
 /// This is the third and final stage of the GaussEngine pipeline:
 ///   raw string -> Tokenizer -> [Token] -> Matcher -> Expression -> **Evaluator** -> Value
 public struct Evaluator {
+    /// Maximum call depth for inline user-defined functions before returning `.circular`.
+    public static let maxFunctionCallDepth = 16
+
     private let definitions: DefinitionLoader
     private let unitConverter: UnitConverter
     private let currencyConverter: CurrencyConverter
@@ -50,22 +140,32 @@ public struct Evaluator {
 
         case .percentOf(let pct, let expr):
             let base = evaluate(expr, context: context)
-            return applyPercent(pct / 100.0, to: base, mode: .of)
+            return applyPercent(percent: pct, to: base, mode: .of)
 
         case .percentOn(let pct, let expr):
             let base = evaluate(expr, context: context)
-            return applyPercent(pct / 100.0, to: base, mode: .on)
+            return applyPercent(percent: pct, to: base, mode: .on)
 
         case .percentOff(let pct, let expr):
             let base = evaluate(expr, context: context)
-            return applyPercent(pct / 100.0, to: base, mode: .off)
+            return applyPercent(percent: pct, to: base, mode: .off)
 
         case .conversion(let expr, let target):
             let source = evaluate(expr, context: context)
             return convert(source, to: target, context: context)
 
+        case .functionDefinition(let name, let params, let body):
+            context.setFunction(name, parameters: params, body: body)
+            return .undefined
+
         case .functionCall(let name, let args):
             let evaluatedArgs = args.map { evaluate($0, context: context) }
+            if evaluatedArgs.contains(.circular) {
+                return .circular
+            }
+            if let userFn = context.getFunction(name) {
+                return evaluateUserFunction(userFn, args: evaluatedArgs, context: context)
+            }
             return evaluateFunction(name, args: evaluatedArgs)
 
         case .variableRef(let name):
@@ -112,54 +212,61 @@ public struct Evaluator {
         case .percentOfWhatIs(let pct, let expr):
             // X% of what is Y -> Y / (X/100)
             let val = evaluate(expr, context: context)
+            if val == .circular { return .circular }
             guard let n = val.numericValue, pct != 0 else { return .undefined }
-            let result = n / (pct / 100.0)
+            let result = DecimalMath.divide(n, DecimalMath.divide(pct, 100.0))
             return preserveType(result, from: val)
 
         case .percentOnWhatIs(let pct, let expr):
             // X% on what is Y -> Y / (1 + X/100)
             let val = evaluate(expr, context: context)
+            if val == .circular { return .circular }
             guard let n = val.numericValue else { return .undefined }
-            let divisor = 1.0 + pct / 100.0
+            let divisor = DecimalMath.add(1.0, DecimalMath.divide(pct, 100.0))
             guard divisor != 0 else { return .undefined }
-            return preserveType(n / divisor, from: val)
+            return preserveType(DecimalMath.divide(n, divisor), from: val)
 
         case .percentOffWhatIs(let pct, let expr):
             // X% off what is Y -> Y / (1 - X/100)
             let val = evaluate(expr, context: context)
+            if val == .circular { return .circular }
             guard let n = val.numericValue else { return .undefined }
-            let divisor = 1.0 - pct / 100.0
+            let divisor = DecimalMath.subtract(1.0, DecimalMath.divide(pct, 100.0))
             guard divisor != 0 else { return .undefined }
-            return preserveType(n / divisor, from: val)
+            return preserveType(DecimalMath.divide(n, divisor), from: val)
 
         case .whatPercentOf(let xExpr, let yExpr):
             // X is what % of Y / X as [a] % of Y -> (X / Y) * 100
             let xVal = evaluate(xExpr, context: context)
             let yVal = evaluate(yExpr, context: context)
+            if xVal == .circular || yVal == .circular { return .circular }
             guard let (x, y) = comparablePair(xVal, yVal), y != 0 else { return .undefined }
-            return .percentage(x / y * 100.0)
+            return .percentage(DecimalMath.multiply(DecimalMath.divide(x, y), 100.0))
 
         case .asPercentOn(let aExpr, let bExpr):
             // A as [a] % on B -> ((A - B) / B) * 100
             let aVal = evaluate(aExpr, context: context)
             let bVal = evaluate(bExpr, context: context)
+            if aVal == .circular || bVal == .circular { return .circular }
             guard let (a, b) = comparablePair(aVal, bVal), b != 0 else { return .undefined }
-            return .percentage((a - b) / b * 100.0)
+            return .percentage(DecimalMath.multiply(DecimalMath.divide(DecimalMath.subtract(a, b), b), 100.0))
 
         case .asPercentOff(let aExpr, let bExpr):
             // A as [a] % off B -> ((B - A) / B) * 100
             let aVal = evaluate(aExpr, context: context)
             let bVal = evaluate(bExpr, context: context)
+            if aVal == .circular || bVal == .circular { return .circular }
             guard let (a, b) = comparablePair(aVal, bVal), b != 0 else { return .undefined }
-            return .percentage((b - a) / b * 100.0)
+            return .percentage(DecimalMath.multiply(DecimalMath.divide(DecimalMath.subtract(b, a), b), 100.0))
 
         case .isPercentOffWhat(let resultExpr, let pct):
             // X is Y% off what -> X / (1 - Y/100)
             let val = evaluate(resultExpr, context: context)
+            if val == .circular { return .circular }
             guard let n = val.numericValue else { return .undefined }
-            let divisor = 1.0 - pct / 100.0
+            let divisor = DecimalMath.subtract(1.0, DecimalMath.divide(pct, 100.0))
             guard divisor != 0 else { return .undefined }
-            let result = n / divisor
+            let result = DecimalMath.divide(n, divisor)
             return preserveType(result, from: val)
 
         case .randomBetween(let lowExpr, let highExpr):
@@ -195,18 +302,21 @@ public struct Evaluator {
         // Dynamic percentage: variable-based (e.g., "tax on price" where tax = 8.5%)
         case .dynamicPercentOf(let pctExpr, let baseExpr):
             let (pctVal, baseVal) = evaluatePercentAndBase(pctExpr, baseExpr, context: context)
-            guard let pct = pctVal.numericValue, let base = baseVal.numericValue else { return .undefined }
-            return preserveType(base * pct / 100.0, from: baseVal)
+            if pctVal == .circular || baseVal == .circular { return .circular }
+            guard let pct = pctVal.numericValue else { return .undefined }
+            return applyPercent(percent: pct, to: baseVal, mode: .of)
 
         case .dynamicPercentOn(let pctExpr, let baseExpr):
             let (pctVal, baseVal) = evaluatePercentAndBase(pctExpr, baseExpr, context: context)
-            guard let pct = pctVal.numericValue, let base = baseVal.numericValue else { return .undefined }
-            return preserveType(base * (1 + pct / 100.0), from: baseVal)
+            if pctVal == .circular || baseVal == .circular { return .circular }
+            guard let pct = pctVal.numericValue else { return .undefined }
+            return applyPercent(percent: pct, to: baseVal, mode: .on)
 
         case .dynamicPercentOff(let pctExpr, let baseExpr):
             let (pctVal, baseVal) = evaluatePercentAndBase(pctExpr, baseExpr, context: context)
-            guard let pct = pctVal.numericValue, let base = baseVal.numericValue else { return .undefined }
-            return preserveType(base * (1 - pct / 100.0), from: baseVal)
+            if pctVal == .circular || baseVal == .circular { return .circular }
+            guard let pct = pctVal.numericValue else { return .undefined }
+            return applyPercent(percent: pct, to: baseVal, mode: .off)
         }
     }
 
@@ -214,6 +324,10 @@ public struct Evaluator {
 
     /// Evaluate a binary arithmetic operation on two values.
     private func evaluateArithmetic(_ left: Value, _ op: Operator, _ right: Value, context: Context) -> Value {
+        if left == .circular || right == .circular {
+            return .circular
+        }
+
         // Check division by zero first
         if op == .divide, let r = right.numericValue, r == 0 {
             if let l = left.numericValue {
@@ -362,24 +476,23 @@ public struct Evaluator {
         return .unit(result, id, category)
     }
 
-    /// Apply a binary operator to two Doubles. Returns the result or infinity for division by zero.
-    /// Apply percentage in arithmetic context:
+    /// Apply percentage in arithmetic context using exact Decimal math:
     /// base + pct% = base * (1 + pct/100)
     /// base - pct% = base * (1 - pct/100)
-    /// base * pct% = base * pct/100
+    /// base * pct% = base * (pct/100)
     /// base / pct% = base / (pct/100)
     private func applyPercentArithmetic(_ base: Double, _ op: Operator, _ pct: Double) -> Double {
-        let fraction = pct / 100.0
+        let fraction = DecimalMath.divide(pct, 100.0)
         switch op {
         case .add:
-            return base * (1 + fraction)
+            return DecimalMath.multiply(base, DecimalMath.add(1.0, fraction))
         case .subtract:
-            return base * (1 - fraction)
+            return DecimalMath.multiply(base, DecimalMath.subtract(1.0, fraction))
         case .multiply:
-            return base * fraction
+            return DecimalMath.multiply(base, fraction)
         case .divide:
             guard fraction != 0 else { return base >= 0 ? Double.infinity : -Double.infinity }
-            return base / fraction
+            return DecimalMath.divide(base, fraction)
         default:
             return applyOp(base, op, pct)
         }
@@ -388,17 +501,17 @@ public struct Evaluator {
     private func applyOp(_ l: Double, _ op: Operator, _ r: Double) -> Double {
         switch op {
         case .add:
-            return l + r
+            return DecimalMath.add(l, r)
         case .subtract:
-            return l - r
+            return DecimalMath.subtract(l, r)
         case .multiply:
-            return l * r
+            return DecimalMath.multiply(l, r)
         case .divide:
             guard r != 0 else {
                 // Will be handled by the caller for proper infinity wrapping
                 return l >= 0 ? Double.infinity : -Double.infinity
             }
-            return l / r
+            return DecimalMath.divide(l, r)
         case .power:
             return pow(l, r)
         case .mod:
@@ -464,18 +577,20 @@ public struct Evaluator {
         case off  // X% off Y -> Y - Y * X
     }
 
-    private func applyPercent(_ fraction: Double, to base: Value, mode: PercentMode) -> Value {
+    private func applyPercent(percent pct: Double, to base: Value, mode: PercentMode) -> Value {
+        if base == .circular { return .circular }
         guard let baseNum = base.numericValue else { return .undefined }
 
-        let amount = baseNum * fraction
+        let fraction = DecimalMath.divide(pct, 100.0)
+        let amount = DecimalMath.multiply(baseNum, fraction)
         let result: Double
         switch mode {
         case .of:
             result = amount
         case .on:
-            result = baseNum + amount
+            result = DecimalMath.add(baseNum, amount)
         case .off:
-            result = baseNum - amount
+            result = DecimalMath.subtract(baseNum, amount)
         }
 
         return preserveType(result, from: base)
@@ -566,6 +681,7 @@ public struct Evaluator {
 
     /// Convert a source value to a target unit, currency, or timezone.
     private func convert(_ source: Value, to target: String, context: Context) -> Value {
+        if source == .circular { return .circular }
         let targetUpper = target.uppercased()
         let targetLower = target.lowercased()
 
@@ -731,6 +847,24 @@ public struct Evaluator {
     }
 
     // MARK: - Function Evaluation
+
+    /// Evaluate an inline user-defined function with isolated parameter scope and recursion guard.
+    private func evaluateUserFunction(_ fn: UserFunction, args: [Value], context: Context) -> Value {
+        guard context.callDepth < Self.maxFunctionCallDepth else {
+            return .circular
+        }
+        guard args.count == fn.parameters.count else {
+            return .undefined
+        }
+        var bindings: [String: Value] = [:]
+        bindings.reserveCapacity(fn.parameters.count)
+        for (param, argVal) in zip(fn.parameters, args) {
+            bindings[param] = argVal
+        }
+        context.pushScope(bindings)
+        defer { context.popScope() }
+        return evaluate(fn.body, context: context)
+    }
 
     /// Evaluate a built-in math function.
     private func evaluateFunction(_ name: String, args: [Value]) -> Value {

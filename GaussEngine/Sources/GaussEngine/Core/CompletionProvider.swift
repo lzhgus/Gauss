@@ -72,13 +72,19 @@ public final class CompletionProvider {
     }
 
     /// Returns completions for a partial word prefix.
-    /// Document variables matching the prefix are prioritized ahead of built-in definitions
-    /// (case-insensitive, deduplicated).
+    /// Document variables and user-defined functions matching the prefix are prioritized ahead
+    /// of built-in definitions (case-insensitive, deduplicated).
     /// - Parameter prefix: The partial text to complete (case-insensitive).
     /// - Parameter variables: Variable names defined in the active document.
+    /// - Parameter functions: Inline function names defined in the active document.
     /// - Parameter limit: Maximum number of suggestions.
     /// - Returns: Array of completion strings.
-    public func completions(for prefix: String, variables: [String] = [], limit: Int = 8) -> [String] {
+    public func completions(
+        for prefix: String,
+        variables: [String] = [],
+        functions: [String] = [],
+        limit: Int = 8
+    ) -> [String] {
         guard prefix.count >= 2, limit > 0 else { return [] }
         let lower = prefix.lowercased()
 
@@ -90,6 +96,15 @@ public final class CompletionProvider {
             if varLower.hasPrefix(lower), varLower != lower, !seen.contains(varLower) {
                 seen.insert(varLower)
                 results.append(variable)
+                if results.count >= limit { return results }
+            }
+        }
+
+        for fn in functions {
+            let fnLower = fn.lowercased()
+            if fnLower.hasPrefix(lower), fnLower != lower, !seen.contains(fnLower) {
+                seen.insert(fnLower)
+                results.append(fn)
                 if results.count >= limit { return results }
             }
         }

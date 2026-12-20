@@ -275,10 +275,26 @@ public struct Tokenizer {
                 continue
             }
 
+            // ── CJK sequences (Chinese operators, keywords, currencies, cities, identifiers) ──
+            if isCJK(sc) {
+                let tokenStart = idx
+                while idx < endLimit && isCJK(scalars[idx]) {
+                    idx += 1
+                }
+                emitCJKTokens(
+                    scalars: scalars,
+                    from: tokenStart,
+                    to: idx,
+                    makeRange: makeRange,
+                    into: &results
+                )
+                continue
+            }
+
             // ── Letter sequences (keywords, identifiers, rgb, scales) ─────
             if isLetter(sc) {
                 let tokenStart = idx
-                while idx < endLimit && (isLetter(scalars[idx]) || isDigit(scalars[idx]) || isSuperscript(scalars[idx])) {
+                while idx < endLimit && !isCJK(scalars[idx]) && (isLetter(scalars[idx]) || isDigit(scalars[idx]) || isSuperscript(scalars[idx])) {
                     idx += 1
                 }
                 let word = String(String.UnicodeScalarView(scalars[tokenStart..<idx]))
@@ -526,9 +542,9 @@ public struct Tokenizer {
     }
 
     private func scanScaleSuffix(scalars: [Unicode.Scalar], from start: Int, limit: Int) -> (Double, Int)? {
-        guard start < limit, isLetter(scalars[start]) else { return nil }
+        guard start < limit, isLetter(scalars[start]), !isCJK(scalars[start]) else { return nil }
         var idx = start
-        while idx < limit && isLetter(scalars[idx]) { idx += 1 }
+        while idx < limit && isLetter(scalars[idx]) && !isCJK(scalars[idx]) { idx += 1 }
         let word = String(String.UnicodeScalarView(scalars[start..<idx]))
         if let multiplier = definitions.scales[word] {
             return (multiplier, idx)
@@ -571,6 +587,96 @@ public struct Tokenizer {
     }
 
     // MARK: - Keyword / operator mapping
+
+    private func chineseOperatorFor(_ word: String) -> Operator? {
+        switch word {
+        case "加": return .add
+        case "减": return .subtract
+        case "乘", "乘以": return .multiply
+        case "除", "除以": return .divide
+        default: return nil
+        }
+    }
+
+    private func chineseKeywordFor(_ word: String) -> Keyword? {
+        switch word {
+        case "换成", "转成", "转", "等于多少": return .in
+        case "的": return .of
+        default: return nil
+        }
+    }
+
+    /// Emits tokens with exact UTF-16 ranges for a contiguous CJK scalar slice.
+    /// Supports both spaced Chinese (`100 美元 换成 人民币`, `10 加 20`) and compact unspaced
+    /// Chinese conversions (`100美元换成人民币`, `现在换成东京`).
+    private func emitCJKTokens(
+        scalars: [Unicode.Scalar],
+        from start: Int,
+        to end: Int,
+        makeRange: (Int, Int) -> NSRange,
+        into results: inout [(token: Token, range: NSRange)]
+    ) {
+        let word = String(String.UnicodeScalarView(scalars[start..<end]))
+
+        if let op = chineseOperatorFor(word) {
+            results.append((.op(op), makeRange(start, end)))
+            return
+        }
+        if let kw = chineseKeywordFor(word) {
+            results.append((.keyword(kw), makeRange(start, end)))
+            return
+        }
+
+        // Preserve exact matches for known currencies, units, timezones, and special tokens
+        let lower = word.lowercased()
+        if definitions.currencyByVariant[lower] != nil
+            || definitions.lookupUnit(variant: word) != nil
+            || TimeZoneConverter.isKnownLocation(word)
+            || SpecialToken.from(identifier: word) != nil {
+            results.append((.identifier(word), makeRange(start, end)))
+            return
+        }
+
+        // Check for compact unspaced conversion patterns such as "美元换成人民币" or "现在换成东京"
+        let conversionKeywords: [[Unicode.Scalar]] = [
+            Array("等于多少".unicodeScalars),
+            Array("换成".unicodeScalars),
+            Array("转成".unicodeScalars),
+            Array("转".unicodeScalars),
+        ]
+        for kwScalars in conversionKeywords {
+            let kwLen = kwScalars.count
+            guard (end - start) > kwLen else { continue }
+            for pos in start...(end - kwLen) {
+                var matched = true
+                for offset in 0..<kwLen {
+                    if scalars[pos + offset] != kwScalars[offset] {
+                        matched = false
+                        break
+                    }
+                }
+                guard matched else { continue }
+                let rightStart = pos + kwLen
+                guard rightStart < end else { continue }
+                let rightWord = String(String.UnicodeScalarView(scalars[rightStart..<end]))
+                let rightLower = rightWord.lowercased()
+                let isKnownTarget = definitions.currencyByVariant[rightLower] != nil
+                    || definitions.lookupUnit(variant: rightWord) != nil
+                    || TimeZoneConverter.isKnownLocation(rightWord)
+                guard isKnownTarget else { continue }
+
+                if pos > start {
+                    let leftWord = String(String.UnicodeScalarView(scalars[start..<pos]))
+                    results.append((.identifier(leftWord), makeRange(start, pos)))
+                }
+                results.append((.keyword(.in), makeRange(pos, rightStart)))
+                results.append((.identifier(rightWord), makeRange(rightStart, end)))
+                return
+            }
+        }
+
+        results.append((.identifier(word), makeRange(start, end)))
+    }
 
     private func keywordFor(_ word: String) -> Keyword? {
         switch word.lowercased() {
@@ -671,6 +777,13 @@ public struct Tokenizer {
 
     private func isLetter(_ sc: Unicode.Scalar) -> Bool {
         CharacterSet.letters.contains(sc)
+    }
+
+    private func isCJK(_ sc: Unicode.Scalar) -> Bool {
+        let v = sc.value
+        return (0x4E00...0x9FFF).contains(v)
+            || (0x3400...0x4DBF).contains(v)
+            || (0xF900...0xFAFF).contains(v)
     }
 
     private func isSuperscript(_ sc: Unicode.Scalar) -> Bool {

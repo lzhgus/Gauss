@@ -19,12 +19,30 @@ public struct Matcher {
 
     /// Parse a token array into an expression AST, or nil for empty / structural lines.
     public func match(_ tokens: [Token]) -> Expression? {
-        match(tokens, definedVariables: [])
+        match(tokens, definedVariables: [], definedFunctions: [])
     }
 
     /// Parse a token array into an expression AST, taking currently defined variable keys
-    /// (lowercased) into account for safe natural-language label tolerance.
-    public func match(_ tokens: [Token], definedVariables: Set<String>) -> Expression? {
+    /// and inline user-defined function keys (lowercased) into account.
+    public func match(
+        _ tokens: [Token],
+        definedVariables: Set<String>,
+        definedFunctions: Set<String> = []
+    ) -> Expression? {
+        matchInternal(
+            tokens,
+            definedVariables: definedVariables,
+            definedFunctions: definedFunctions,
+            allowUnresolvedFunctionCalls: false
+        )
+    }
+
+    private func matchInternal(
+        _ tokens: [Token],
+        definedVariables: Set<String>,
+        definedFunctions: Set<String>,
+        allowUnresolvedFunctionCalls: Bool
+    ) -> Expression? {
         guard !tokens.isEmpty else { return nil }
 
         // Strip leading label token if present
@@ -38,6 +56,15 @@ public struct Matcher {
         if case .header = working[0] { return nil }
         if case .comment = working[0] { return nil }
 
+        // 1.5. Inline user-defined function: `name(p1, p2) = expr`
+        if let fnDef = tryFunctionDefinition(
+            working,
+            definedVariables: definedVariables,
+            definedFunctions: definedFunctions
+        ) {
+            return fnDef
+        }
+
         // 2. Assignment: identifier = expr
         // The right-hand side is matched like a whole line, so conversions and
         // percentage patterns work after "=" too.
@@ -45,7 +72,12 @@ public struct Matcher {
            case .identifier(let name) = working[0],
            case .assignment = working[1] {
             let rhsTokens = Array(working.dropFirst(2))
-            guard let rhs = match(rhsTokens, definedVariables: definedVariables) else { return nil }
+            guard let rhs = matchInternal(
+                rhsTokens,
+                definedVariables: definedVariables,
+                definedFunctions: definedFunctions,
+                allowUnresolvedFunctionCalls: allowUnresolvedFunctionCalls
+            ) else { return nil }
             return .assignment(name, rhs)
         }
 
@@ -54,14 +86,23 @@ public struct Matcher {
            case .identifier(let name) = working[0],
            case .compoundAssignment(let op) = working[1] {
             let rhsTokens = Array(working.dropFirst(2))
-            guard let rhs = match(rhsTokens, definedVariables: definedVariables) else { return nil }
+            guard let rhs = matchInternal(
+                rhsTokens,
+                definedVariables: definedVariables,
+                definedFunctions: definedFunctions,
+                allowUnresolvedFunctionCalls: allowUnresolvedFunctionCalls
+            ) else { return nil }
             return .compoundAssignment(name, op, rhs)
         }
 
         // 3.5. Strip inline "quoted" comments and harmless natural-language label words
         working = stripInlineQuotedComments(working)
         guard !working.isEmpty else { return nil }
-        working = stripHarmlessNaturalLanguageLabels(working, definedVariables: definedVariables)
+        working = stripHarmlessNaturalLanguageLabels(
+            working,
+            definedVariables: definedVariables,
+            definedFunctions: definedFunctions
+        )
         guard !working.isEmpty else { return nil }
 
         // 3.75. Time in timezone: "time in London" / "time to Tokyo"
@@ -79,34 +120,116 @@ public struct Matcher {
         }
 
         // 4. Reverse percentage patterns (before conversion/percentage to avoid conflicts)
-        if let revPctExpr = tryReversePercentage(working) {
+        if let revPctExpr = tryReversePercentage(
+            working,
+            definedVariables: definedVariables,
+            definedFunctions: definedFunctions,
+            allowUnresolvedFunctionCalls: allowUnresolvedFunctionCalls
+        ) {
             return revPctExpr
         }
 
         // 5. "between...and" patterns: random, midpoint, unit between dates
-        if let betweenExpr = tryBetweenPattern(working) {
+        if let betweenExpr = tryBetweenPattern(
+            working,
+            definedVariables: definedVariables,
+            definedFunctions: definedFunctions,
+            allowUnresolvedFunctionCalls: allowUnresolvedFunctionCalls
+        ) {
             return betweenExpr
         }
 
         // 6. Date range: date TO date (before conversion to avoid "today to tomorrow" being a conversion)
-        if let dateRangeExpr = tryDateRange(working) {
+        if let dateRangeExpr = tryDateRange(
+            working,
+            definedVariables: definedVariables,
+            definedFunctions: definedFunctions,
+            allowUnresolvedFunctionCalls: allowUnresolvedFunctionCalls
+        ) {
             return dateRangeExpr
         }
 
         // 7. Conversion suffix: ... in/to/as identifier (at the end)
-        if let convExpr = tryConversion(working) {
+        if let convExpr = tryConversion(
+            working,
+            definedVariables: definedVariables,
+            definedFunctions: definedFunctions,
+            allowUnresolvedFunctionCalls: allowUnresolvedFunctionCalls
+        ) {
             return convExpr
         }
 
         // 8. Percentage patterns: percentage of/on/off expr
-        if let pctExpr = tryPercentagePattern(working) {
+        if let pctExpr = tryPercentagePattern(
+            working,
+            definedVariables: definedVariables,
+            definedFunctions: definedFunctions,
+            allowUnresolvedFunctionCalls: allowUnresolvedFunctionCalls
+        ) {
             return pctExpr
         }
 
         // 9. General expression (arithmetic, literals, functions, etc.)
-        var parser = ExpressionParser(tokens: working, definitions: definitions)
+        var parser = ExpressionParser(
+            tokens: working,
+            definitions: definitions,
+            definedVariables: definedVariables,
+            definedFunctions: definedFunctions,
+            allowUnresolvedFunctionCalls: allowUnresolvedFunctionCalls
+        )
         let expr = parser.parseExpression(minPrecedence: 0)
         return expr
+    }
+
+    // MARK: - Inline Function Definitions
+
+    /// Matches `fnName(param1, param2, ...) = bodyExpr` (commas are skipped by Tokenizer).
+    private func tryFunctionDefinition(
+        _ tokens: [Token],
+        definedVariables: Set<String>,
+        definedFunctions: Set<String>
+    ) -> Expression? {
+        guard tokens.count >= 5,
+              case .identifier(let fnName) = tokens[0],
+              case .leftParen = tokens[1] else {
+            return nil
+        }
+
+        var params: [String] = []
+        var closeIdx: Int? = nil
+        var i = 2
+        while i < tokens.count {
+            switch tokens[i] {
+            case .identifier(let paramName):
+                params.append(paramName)
+                i += 1
+            case .rightParen:
+                closeIdx = i
+                i = tokens.count
+            default:
+                return nil
+            }
+        }
+
+        guard let rParenIdx = closeIdx,
+              !params.isEmpty,
+              rParenIdx + 2 < tokens.count,
+              case .assignment = tokens[rParenIdx + 1] else {
+            return nil
+        }
+
+        let rhsTokens = Array(tokens[(rParenIdx + 2)...])
+        let bodyVars = definedVariables.union(params.map { $0.lowercased() })
+        let bodyFns = definedFunctions.union([fnName.lowercased()])
+        guard let body = matchInternal(
+            rhsTokens,
+            definedVariables: bodyVars,
+            definedFunctions: bodyFns,
+            allowUnresolvedFunctionCalls: true
+        ) else {
+            return nil
+        }
+        return .functionDefinition(fnName, params, body)
     }
 
     // MARK: - Natural Language Tolerance
@@ -156,7 +279,11 @@ public struct Matcher {
     /// Strips unknown label words placed directly before a currency/number inside an expression
     /// that contains an arithmetic operator (e.g. `coffee $5 + cake $4` → `$5 + $4`), while
     /// keeping standalone unknown variables (`foo`, `foo + 5`) untouched so they stay `.undefined`.
-    private func stripHarmlessNaturalLanguageLabels(_ tokens: [Token], definedVariables: Set<String>) -> [Token] {
+    private func stripHarmlessNaturalLanguageLabels(
+        _ tokens: [Token],
+        definedVariables: Set<String>,
+        definedFunctions: Set<String>
+    ) -> [Token] {
         let hasArithmeticOp = tokens.contains { tok in
             switch tok {
             case .op:
@@ -177,7 +304,7 @@ public struct Matcher {
                i + 1 < tokens.count,
                isImmediateValueToken(tokens[i + 1]),
                isOperandStartPosition(tokens: tokens, index: i),
-               isHarmlessLabelIdentifier(name, definedVariables: definedVariables) {
+               isHarmlessLabelIdentifier(name, definedVariables: definedVariables, definedFunctions: definedFunctions) {
                 continue
             }
             result.append(tokens[i])
@@ -205,13 +332,18 @@ public struct Matcher {
         }
     }
 
-    private func isHarmlessLabelIdentifier(_ name: String, definedVariables: Set<String>) -> Bool {
+    private func isHarmlessLabelIdentifier(
+        _ name: String,
+        definedVariables: Set<String>,
+        definedFunctions: Set<String>
+    ) -> Bool {
         let lower = name.lowercased()
         if definedVariables.contains(lower) { return false }
+        if definedFunctions.contains(lower) { return false }
         if definitions.functions.contains(lower) || definitions.functions.contains(name) { return false }
         if definitions.lookupUnit(variant: name) != nil { return false }
         if definitions.currencyByVariant[lower] != nil || definitions.currencyByCode[name.uppercased()] != nil { return false }
-        if SpecialToken(rawValue: lower) != nil { return false }
+        if SpecialToken.from(identifier: name) != nil { return false }
         if lower == "pi" || lower == "e" { return false }
         if monthNumber(for: lower) != nil { return false }
         let reservedWords: Set<String> = ["between", "and", "what", "is", "random", "midpoint", "time"]
@@ -223,7 +355,12 @@ public struct Matcher {
 
     /// Checks if the token list ends with `keyword(in/to/as) identifier` and peels
     /// off the suffix, parsing the prefix as the source expression.
-    private func tryConversion(_ tokens: [Token]) -> Expression? {
+    private func tryConversion(
+        _ tokens: [Token],
+        definedVariables: Set<String>,
+        definedFunctions: Set<String>,
+        allowUnresolvedFunctionCalls: Bool
+    ) -> Expression? {
         guard tokens.count >= 3 else { return nil }
         let last = tokens[tokens.count - 1]
         let secondLast = tokens[tokens.count - 2]
@@ -243,7 +380,13 @@ public struct Matcher {
         let prefixTokens = Array(tokens.dropLast(2))
         guard !prefixTokens.isEmpty else { return nil }
 
-        var parser = ExpressionParser(tokens: prefixTokens, definitions: definitions)
+        var parser = ExpressionParser(
+            tokens: prefixTokens,
+            definitions: definitions,
+            definedVariables: definedVariables,
+            definedFunctions: definedFunctions,
+            allowUnresolvedFunctionCalls: allowUnresolvedFunctionCalls
+        )
         guard let source = parser.parseExpression(minPrecedence: 0) else { return nil }
         return .conversion(source, target)
     }
@@ -259,7 +402,12 @@ public struct Matcher {
     ///  - `A as [a] % off B` → asPercentOff
     ///  - `X is what % of Y` → whatPercentOf
     ///  - `X is Y% off what` → isPercentOffWhat
-    private func tryReversePercentage(_ tokens: [Token]) -> Expression? {
+    private func tryReversePercentage(
+        _ tokens: [Token],
+        definedVariables: Set<String>,
+        definedFunctions: Set<String>,
+        allowUnresolvedFunctionCalls: Bool
+    ) -> Expression? {
         // Pattern 1: "X% of/on/off what is Y"
         // Tokens: percentage(X), keyword(.of/.on/.off), identifier("what"), identifier("is"), ...expr...
         if tokens.count >= 5,
@@ -267,7 +415,13 @@ public struct Matcher {
            case .identifier(let w2) = tokens[2], w2.lowercased() == "what",
            case .identifier(let w3) = tokens[3], w3.lowercased() == "is" {
             let restTokens = Array(tokens.dropFirst(4))
-            var parser = ExpressionParser(tokens: restTokens, definitions: definitions)
+            var parser = ExpressionParser(
+                tokens: restTokens,
+                definitions: definitions,
+                definedVariables: definedVariables,
+                definedFunctions: definedFunctions,
+                allowUnresolvedFunctionCalls: allowUnresolvedFunctionCalls
+            )
             switch tokens[1] {
             case .keyword(.of):
                 guard let expr = parser.parseExpression(minPrecedence: 0) else { return nil }
@@ -298,8 +452,20 @@ public struct Matcher {
                     let lhsTokens = Array(tokens[0..<i])
                     let rhsTokens = Array(tokens[(cursor + 2)...])
                     guard !lhsTokens.isEmpty, !rhsTokens.isEmpty else { continue }
-                    var lhsParser = ExpressionParser(tokens: lhsTokens, definitions: definitions)
-                    var rhsParser = ExpressionParser(tokens: rhsTokens, definitions: definitions)
+                    var lhsParser = ExpressionParser(
+                        tokens: lhsTokens,
+                        definitions: definitions,
+                        definedVariables: definedVariables,
+                        definedFunctions: definedFunctions,
+                        allowUnresolvedFunctionCalls: allowUnresolvedFunctionCalls
+                    )
+                    var rhsParser = ExpressionParser(
+                        tokens: rhsTokens,
+                        definitions: definitions,
+                        definedVariables: definedVariables,
+                        definedFunctions: definedFunctions,
+                        allowUnresolvedFunctionCalls: allowUnresolvedFunctionCalls
+                    )
                     guard let lhs = lhsParser.parseExpression(minPrecedence: 0),
                           let rhs = rhsParser.parseExpression(minPrecedence: 0) else { continue }
                     switch modeToken {
@@ -335,8 +501,20 @@ public struct Matcher {
             let lhsTokens = Array(tokens[0..<isIdx])
             let rhsTokens = Array(tokens[(isIdx + 4)...])
             guard !lhsTokens.isEmpty, !rhsTokens.isEmpty else { return nil }
-            var lhsParser = ExpressionParser(tokens: lhsTokens, definitions: definitions)
-            var rhsParser = ExpressionParser(tokens: rhsTokens, definitions: definitions)
+            var lhsParser = ExpressionParser(
+                tokens: lhsTokens,
+                definitions: definitions,
+                definedVariables: definedVariables,
+                definedFunctions: definedFunctions,
+                allowUnresolvedFunctionCalls: allowUnresolvedFunctionCalls
+            )
+            var rhsParser = ExpressionParser(
+                tokens: rhsTokens,
+                definitions: definitions,
+                definedVariables: definedVariables,
+                definedFunctions: definedFunctions,
+                allowUnresolvedFunctionCalls: allowUnresolvedFunctionCalls
+            )
             guard let lhs = lhsParser.parseExpression(minPrecedence: 0),
                   let rhs = rhsParser.parseExpression(minPrecedence: 0) else { return nil }
             return .whatPercentOf(lhs, rhs)
@@ -350,7 +528,13 @@ public struct Matcher {
            case .identifier(let w1) = tokens[isIdx + 3], w1.lowercased() == "what" {
             let lhsTokens = Array(tokens[0..<isIdx])
             guard !lhsTokens.isEmpty else { return nil }
-            var lhsParser = ExpressionParser(tokens: lhsTokens, definitions: definitions)
+            var lhsParser = ExpressionParser(
+                tokens: lhsTokens,
+                definitions: definitions,
+                definedVariables: definedVariables,
+                definedFunctions: definedFunctions,
+                allowUnresolvedFunctionCalls: allowUnresolvedFunctionCalls
+            )
             guard let lhs = lhsParser.parseExpression(minPrecedence: 0) else { return nil }
             return .isPercentOffWhat(lhs, pct)
         }
@@ -362,7 +546,12 @@ public struct Matcher {
 
     /// Matches "random [number] between X and Y", "midpoint between X and Y",
     /// and "UNIT between DATE and DATE" (e.g. "weeks between October 21 and December 2").
-    private func tryBetweenPattern(_ tokens: [Token]) -> Expression? {
+    private func tryBetweenPattern(
+        _ tokens: [Token],
+        definedVariables: Set<String>,
+        definedFunctions: Set<String>,
+        allowUnresolvedFunctionCalls: Bool
+    ) -> Expression? {
         guard tokens.count >= 4 else { return nil }
         guard case .identifier(let firstWord) = tokens[0] else { return nil }
 
@@ -405,8 +594,20 @@ public struct Matcher {
         let rhsTokens = Array(tokens[(aIdx + 1)...])
         guard !lhsTokens.isEmpty, !rhsTokens.isEmpty else { return nil }
 
-        var lhsParser = ExpressionParser(tokens: lhsTokens, definitions: definitions)
-        var rhsParser = ExpressionParser(tokens: rhsTokens, definitions: definitions)
+        var lhsParser = ExpressionParser(
+            tokens: lhsTokens,
+            definitions: definitions,
+            definedVariables: definedVariables,
+            definedFunctions: definedFunctions,
+            allowUnresolvedFunctionCalls: allowUnresolvedFunctionCalls
+        )
+        var rhsParser = ExpressionParser(
+            tokens: rhsTokens,
+            definitions: definitions,
+            definedVariables: definedVariables,
+            definedFunctions: definedFunctions,
+            allowUnresolvedFunctionCalls: allowUnresolvedFunctionCalls
+        )
         guard let lhs = lhsParser.parseExpression(minPrecedence: 0),
               let rhs = rhsParser.parseExpression(minPrecedence: 0) else { return nil }
 
@@ -420,7 +621,12 @@ public struct Matcher {
     // MARK: - Date Range
 
     /// Matches "date TO date" patterns like "March 20 to June 5" or "today to tomorrow".
-    private func tryDateRange(_ tokens: [Token]) -> Expression? {
+    private func tryDateRange(
+        _ tokens: [Token],
+        definedVariables: Set<String>,
+        definedFunctions: Set<String>,
+        allowUnresolvedFunctionCalls: Bool
+    ) -> Expression? {
         // Find keyword(.to) in the token stream
         var toIdx: Int? = nil
         for i in 0..<tokens.count {
@@ -439,8 +645,20 @@ public struct Matcher {
             return nil
         }
 
-        var lhsParser = ExpressionParser(tokens: lhsTokens, definitions: definitions)
-        var rhsParser = ExpressionParser(tokens: rhsTokens, definitions: definitions)
+        var lhsParser = ExpressionParser(
+            tokens: lhsTokens,
+            definitions: definitions,
+            definedVariables: definedVariables,
+            definedFunctions: definedFunctions,
+            allowUnresolvedFunctionCalls: allowUnresolvedFunctionCalls
+        )
+        var rhsParser = ExpressionParser(
+            tokens: rhsTokens,
+            definitions: definitions,
+            definedVariables: definedVariables,
+            definedFunctions: definedFunctions,
+            allowUnresolvedFunctionCalls: allowUnresolvedFunctionCalls
+        )
         guard let lhs = lhsParser.parseExpression(minPrecedence: 0),
               let rhs = rhsParser.parseExpression(minPrecedence: 0) else { return nil }
 
@@ -458,8 +676,9 @@ public struct Matcher {
                         return true
                     }
                 }
-                // Special date keywords
-                if lower == "today" || lower == "tomorrow" || lower == "yesterday" || lower == "now" {
+                // Special date keywords (English + Chinese)
+                if let special = SpecialToken.from(identifier: name),
+                   special == .today || special == .tomorrow || special == .yesterday || special == .now {
                     return true
                 }
             }
@@ -476,7 +695,12 @@ public struct Matcher {
     // MARK: - Percentage Patterns
 
     /// Matches `percentage of/on/off expr` or `variable of/on/off expr` at the start.
-    private func tryPercentagePattern(_ tokens: [Token]) -> Expression? {
+    private func tryPercentagePattern(
+        _ tokens: [Token],
+        definedVariables: Set<String>,
+        definedFunctions: Set<String>,
+        allowUnresolvedFunctionCalls: Bool
+    ) -> Expression? {
         guard tokens.count >= 3 else { return nil }
 
         let keyword: Keyword
@@ -488,7 +712,13 @@ public struct Matcher {
         }
 
         let restTokens = Array(tokens.dropFirst(2))
-        var parser = ExpressionParser(tokens: restTokens, definitions: definitions)
+        var parser = ExpressionParser(
+            tokens: restTokens,
+            definitions: definitions,
+            definedVariables: definedVariables,
+            definedFunctions: definedFunctions,
+            allowUnresolvedFunctionCalls: allowUnresolvedFunctionCalls
+        )
         guard let expr = parser.parseExpression(minPrecedence: 0) else { return nil }
 
         // Literal percentage: 20% of $150
@@ -504,7 +734,7 @@ public struct Matcher {
         // Variable/expression-based: tax on price (where tax may be a percentage)
         if case .identifier(let name) = tokens[0] {
             // Same rule as the expression parser: `prev`, `sum`, … are special tokens, not variables.
-            let leftExpr = SpecialToken(rawValue: name.lowercased()).map(Expression.specialToken) ?? .variableRef(name)
+            let leftExpr = SpecialToken.from(identifier: name).map(Expression.specialToken) ?? .variableRef(name)
             switch keyword {
             case .of:  return .dynamicPercentOf(leftExpr, expr)
             case .on:  return .dynamicPercentOn(leftExpr, expr)
@@ -561,11 +791,23 @@ private struct ExpressionParser {
     private var tokens: [Token]
     private var pos: Int
     private let definitions: DefinitionLoader
+    private let definedVariables: Set<String>
+    private let definedFunctions: Set<String>
+    private let allowUnresolvedFunctionCalls: Bool
 
-    init(tokens: [Token], definitions: DefinitionLoader) {
+    init(
+        tokens: [Token],
+        definitions: DefinitionLoader,
+        definedVariables: Set<String> = [],
+        definedFunctions: Set<String> = [],
+        allowUnresolvedFunctionCalls: Bool = false
+    ) {
         self.tokens = tokens
         self.pos = 0
         self.definitions = definitions
+        self.definedVariables = definedVariables
+        self.definedFunctions = definedFunctions
+        self.allowUnresolvedFunctionCalls = allowUnresolvedFunctionCalls
     }
 
     // MARK: - Token Access
@@ -665,7 +907,9 @@ private struct ExpressionParser {
             return true
         }
         if case .leftParen = peek(offset: 1),
-           definitions.functions.contains(lower) || definitions.functions.contains(name) {
+           definitions.functions.contains(lower)
+            || definitions.functions.contains(name)
+            || definedFunctions.contains(lower) {
             return true
         }
         return false
@@ -885,8 +1129,11 @@ private struct ExpressionParser {
 
         // Check if it's a function call: identifier followed by '('
         if case .leftParen = peek(offset: 1) {
-            // Check if it's a known function
-            if definitions.functions.contains(lower) || definitions.functions.contains(name) {
+            let isKnownFunction = definitions.functions.contains(lower)
+                || definitions.functions.contains(name)
+                || definedFunctions.contains(lower)
+                || (allowUnresolvedFunctionCalls && !definedVariables.contains(lower) && lower != "pi" && lower != "e")
+            if isKnownFunction {
                 advance() // consume identifier
                 advance() // consume '('
                 var args: [Expression] = []
@@ -906,8 +1153,8 @@ private struct ExpressionParser {
             }
         }
 
-        // Check if it's a special token (standalone identifier)
-        if let special = SpecialToken(rawValue: lower) {
+        // Check if it's a special token (standalone identifier, English or Chinese)
+        if let special = SpecialToken.from(identifier: name) {
             advance()
             return .specialToken(special)
         }

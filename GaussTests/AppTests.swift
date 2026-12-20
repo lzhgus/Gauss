@@ -247,4 +247,118 @@ final class AppTests: XCTestCase {
         textView.paste(nil)
         XCTAssertTrue(textView.string.hasPrefix("3.3333"))
     }
+
+    // MARK: - P2 App Tests
+
+    func testEvaluateExpressionIntentSingleAndMultiLine() throws {
+        XCTAssertFalse(EvaluateExpressionIntent.openAppWhenRun)
+
+        let single = try EvaluateExpressionIntent.evaluate("0.1 + 0.2", precision: 2)
+        XCTAssertEqual(single, "0.3")
+
+        let multiLast = try EvaluateExpressionIntent.evaluate(
+            "price = $100\ntax(x) = x * 1.08\ntax(price)",
+            returnAllLines: false,
+            precision: 2
+        )
+        XCTAssertEqual(multiLast, "$108")
+
+        let multiAll = try EvaluateExpressionIntent.evaluate(
+            "10 + 5\n20 * 2",
+            returnAllLines: true,
+            precision: 2
+        )
+        XCTAssertEqual(multiAll, "15\n40")
+    }
+
+    func testGaussURLSchemeAndFileParsingAndHandling() throws {
+        let evalURL = URL(string: "gauss://eval?q=0.1%20%2B%200.2")!
+        XCTAssertEqual(AppDelegate.parseIncomingURL(evalURL), .evaluate("0.1 + 0.2"))
+
+        let openURL = URL(string: "gauss://open?text=100%20usd%20in%20cny")!
+        XCTAssertEqual(AppDelegate.parseIncomingURL(openURL), .openText("100 usd in cny"))
+
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("GaussURLTest-\(UUID().uuidString)")
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let gaussFile = tempDir.appendingPathComponent("trip.gauss")
+        try "20 + 22".write(to: gaussFile, atomically: true, encoding: .utf8)
+        XCTAssertEqual(AppDelegate.parseIncomingURL(gaussFile), .openFile(gaussFile))
+
+        let nonGaussFile = tempDir.appendingPathComponent("notes.txt")
+        XCTAssertNil(AppDelegate.parseIncomingURL(nonGaussFile))
+
+        // Apply URLs to a CalculatorWindowController backed by an isolated temp directory
+        let engine = try GaussEngine()
+        let docController = DocumentController(baseDirectory: tempDir.appendingPathComponent("store"))
+        defer { docController.stopFilePresenter() }
+        let windowController = CalculatorWindowController(engine: engine, documentController: docController)
+
+        XCTAssertTrue(AppDelegate.applyIncomingURL(evalURL, to: windowController))
+        XCTAssertEqual(windowController.calcTextView.string, "0.1 + 0.2")
+        XCTAssertEqual(windowController.totalBar.currentTotalText, "0.3")
+
+        XCTAssertTrue(AppDelegate.applyIncomingURL(gaussFile, to: windowController))
+        XCTAssertEqual(windowController.calcTextView.string, "20 + 22")
+        XCTAssertEqual(windowController.totalBar.currentTotalText, "42")
+    }
+
+    func testCustomSyncFolderSwitchAndFilePresenterCleanup() throws {
+        let fm = FileManager.default
+        let rootDir = fm.temporaryDirectory.appendingPathComponent("GaussSyncTest-\(UUID().uuidString)")
+        let syncDir = rootDir.appendingPathComponent("SyncedVault")
+        try fm.createDirectory(at: syncDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: rootDir) }
+
+        let externalNote = syncDir.appendingPathComponent("external.gauss")
+        try "# Synced\n50 + 50".write(to: externalNote, atomically: true, encoding: .utf8)
+
+        let docController = DocumentController(baseDirectory: rootDir.appendingPathComponent("default"))
+        XCTAssertTrue(docController.isFilePresenterActive)
+        XCTAssertNil(docController.customNotesFolderURL)
+
+        // Switch to custom sync folder
+        docController.setCustomNotesFolder(syncDir)
+        XCTAssertEqual(docController.customNotesFolderURL?.standardizedFileURL, syncDir.standardizedFileURL)
+        XCTAssertTrue(docController.isFilePresenterActive)
+        XCTAssertTrue(docController.loadCurrent().contains("50 + 50"))
+
+        // Reset back to default folder
+        docController.setCustomNotesFolder(nil)
+        XCTAssertNil(docController.customNotesFolderURL)
+        XCTAssertTrue(docController.isFilePresenterActive)
+
+        // Clean presenter removal
+        docController.stopFilePresenter()
+        XCTAssertFalse(docController.isFilePresenterActive)
+    }
+
+    func testCalculatorLayoutManagerMountedAndFiresUpdateCallback() throws {
+        let engine = try GaussEngine()
+        let controller = CalculatorWindowController(engine: engine)
+        defer { controller.documentController.stopFilePresenter() }
+
+        XCTAssertTrue(
+            controller.calcTextView.layoutManager is CalculatorLayoutManager,
+            "CalcTextView must mount CalculatorLayoutManager"
+        )
+        guard let calcLM = controller.calcTextView.calculatorLayoutManager else {
+            return XCTFail("calculatorLayoutManager should be non-nil")
+        }
+
+        let callbackFired = expectation(description: "CalculatorLayoutManager fires throttled onLayoutDidUpdate")
+        var didFulfill = false
+        calcLM.onLayoutDidUpdate = {
+            if !didFulfill {
+                didFulfill = true
+                callbackFired.fulfill()
+            }
+        }
+
+        controller.calcTextView.string = "1 + 1\n2 + 2\n3 + 3"
+        controller.calcTextView.layoutManager?.ensureLayout(for: controller.calcTextView.textContainer!)
+        wait(for: [callbackFired], timeout: 1.0)
+    }
 }

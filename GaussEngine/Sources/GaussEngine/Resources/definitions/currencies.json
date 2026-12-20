@@ -3,73 +3,73 @@
     {
       "code": "USD",
       "symbol": "$",
-      "variants": ["$", "USD", "dollar", "dollars", "usd", "us dollar", "us dollars"],
+      "variants": ["$", "USD", "dollar", "dollars", "usd", "us dollar", "us dollars", "美元", "美金"],
       "format": "$"
     },
     {
       "code": "EUR",
       "symbol": "€",
-      "variants": ["€", "EUR", "euro", "euros", "eur"],
+      "variants": ["€", "EUR", "euro", "euros", "eur", "欧元"],
       "format": "€"
     },
     {
       "code": "GBP",
       "symbol": "£",
-      "variants": ["£", "GBP", "pound", "pounds", "gbp", "sterling", "pound sterling"],
+      "variants": ["£", "GBP", "pound", "pounds", "gbp", "sterling", "pound sterling", "英镑"],
       "format": "£"
     },
     {
       "code": "JPY",
       "symbol": "¥",
-      "variants": ["¥", "JPY", "yen", "jpy", "japanese yen"],
+      "variants": ["¥", "JPY", "yen", "jpy", "japanese yen", "日元"],
       "format": "¥"
     },
     {
       "code": "CNY",
       "symbol": "¥",
-      "variants": ["CNY", "yuan", "renminbi", "rmb", "cny", "chinese yuan"],
+      "variants": ["CNY", "yuan", "renminbi", "rmb", "cny", "chinese yuan", "人民币"],
       "format": "¥"
     },
     {
       "code": "AUD",
       "symbol": "A$",
-      "variants": ["A$", "AUD", "aud", "australian dollar", "australian dollars"],
+      "variants": ["A$", "AUD", "aud", "australian dollar", "australian dollars", "澳元"],
       "format": "A$"
     },
     {
       "code": "CAD",
       "symbol": "C$",
-      "variants": ["C$", "CAD", "cad", "canadian dollar", "canadian dollars"],
+      "variants": ["C$", "CAD", "cad", "canadian dollar", "canadian dollars", "加元"],
       "format": "C$"
     },
     {
       "code": "CHF",
       "symbol": "Fr",
-      "variants": ["Fr", "CHF", "chf", "swiss franc", "swiss francs", "franc", "francs"],
+      "variants": ["Fr", "CHF", "chf", "swiss franc", "swiss francs", "franc", "francs", "瑞士法郎"],
       "format": "Fr"
     },
     {
       "code": "HKD",
       "symbol": "HK$",
-      "variants": ["HK$", "HKD", "hkd", "hong kong dollar", "hong kong dollars"],
+      "variants": ["HK$", "HKD", "hkd", "hong kong dollar", "hong kong dollars", "港币", "港元"],
       "format": "HK$"
     },
     {
       "code": "SGD",
       "symbol": "S$",
-      "variants": ["S$", "SGD", "sgd", "singapore dollar", "singapore dollars"],
+      "variants": ["S$", "SGD", "sgd", "singapore dollar", "singapore dollars", "新元", "新加坡元"],
       "format": "S$"
     },
     {
       "code": "KRW",
       "symbol": "₩",
-      "variants": ["₩", "KRW", "krw", "won", "korean won", "south korean won"],
+      "variants": ["₩", "KRW", "krw", "won", "korean won", "south korean won", "韩元"],
       "format": "₩"
     },
     {
       "code": "TWD",
       "symbol": "NT$",
-      "variants": ["NT$", "TWD", "twd", "taiwan dollar", "new taiwan dollar", "new taiwan dollars"],
+      "variants": ["NT$", "TWD", "twd", "taiwan dollar", "new taiwan dollar", "new taiwan dollars", "台币", "新台币"],
       "format": "NT$"
     },
     {
@@ -975,14 +975,14 @@
     {
       "code": "BTC",
       "symbol": "BTC",
-      "variants": ["₿", "BTC", "btc", "bitcoin", "bitcoins"],
+      "variants": ["₿", "BTC", "btc", "bitcoin", "bitcoins", "比特币"],
       "format": "BTC",
       "symbolPosition": "suffix"
     },
     {
       "code": "ETH",
       "symbol": "ETH",
-      "variants": ["Ξ", "ETH", "eth", "ethereum", "ether"],
+      "variants": ["Ξ", "ETH", "eth", "ethereum", "ether", "以太坊"],
       "format": "ETH",
       "symbolPosition": "suffix"
     },
