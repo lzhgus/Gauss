@@ -30,7 +30,7 @@ public struct Evaluator {
         case .arithmetic(let left, let op, let right):
             let l = evaluate(left, context: context)
             let r = evaluate(right, context: context)
-            return evaluateArithmetic(l, op, r)
+            return evaluateArithmetic(l, op, r, context: context)
 
         case .unaryMinus(let expr):
             let val = evaluate(expr, context: context)
@@ -44,7 +44,7 @@ public struct Evaluator {
         case .compoundAssignment(let name, let op, let expr):
             let current = context.getVariable(name) ?? .number(0)
             let delta = evaluate(expr, context: context)
-            let result = evaluateArithmetic(current, op, delta)
+            let result = evaluateArithmetic(current, op, delta, context: context)
             context.setVariable(name, result)
             return result
 
@@ -62,7 +62,7 @@ public struct Evaluator {
 
         case .conversion(let expr, let target):
             let source = evaluate(expr, context: context)
-            return convert(source, to: target)
+            return convert(source, to: target, context: context)
 
         case .functionCall(let name, let args):
             let evaluatedArgs = args.map { evaluate($0, context: context) }
@@ -84,9 +84,11 @@ public struct Evaluator {
         case .specialToken(let token):
             switch token {
             case .sum, .total:
-                return context.sum(convert: amount(of:in:))
+                return context.sum { amount(of: $0, in: $1, context: context) }
+            case .grandtotal:
+                return context.grandTotal { amount(of: $0, in: $1, context: context) }
             case .avg, .average:
-                return context.avg(convert: amount(of:in:))
+                return context.avg { amount(of: $0, in: $1, context: context) }
             case .prev:
                 return context.prev ?? .undefined
             case .today:
@@ -100,6 +102,12 @@ public struct Evaluator {
             case .now:
                 return .date(Date())
             }
+
+        case .timeInZone(let target):
+            if let formatted = TimeZoneConverter.formatTime(Date(), in: target) {
+                return .string(formatted)
+            }
+            return .undefined
 
         case .percentOfWhatIs(let pct, let expr):
             // X% of what is Y -> Y / (X/100)
@@ -205,7 +213,7 @@ public struct Evaluator {
     // MARK: - Arithmetic
 
     /// Evaluate a binary arithmetic operation on two values.
-    private func evaluateArithmetic(_ left: Value, _ op: Operator, _ right: Value) -> Value {
+    private func evaluateArithmetic(_ left: Value, _ op: Operator, _ right: Value, context: Context) -> Value {
         // Check division by zero first
         if op == .divide, let r = right.numericValue, r == 0 {
             if let l = left.numericValue {
@@ -242,7 +250,8 @@ public struct Evaluator {
                 if lId == rId {
                     return wrapResult(applyOp(l, op, r), asUnit: lId, category: lCat)
                 }
-                guard var converted = unitConverter.convert(r, fromUnitId: rId, toUnitId: lId) else { return .undefined }
+                let overrides = lCat == "length" ? cssToBaseOverrides(context: context) : [:]
+                guard var converted = unitConverter.convert(r, fromUnitId: rId, toUnitId: lId, toBaseOverrides: overrides) else { return .undefined }
                 // A temperature on the right is a difference ("20 °C + 5 K" is 25 °C), so the
                 // scale offset between the two units is dropped.
                 if lCat == "temperature", let zero = unitConverter.convert(0, fromUnitId: rId, toUnitId: lId) {
@@ -502,10 +511,61 @@ public struct Evaluator {
         }
     }
 
+    // MARK: - CSS Dynamic Variable Overrides
+
+    /// Computes dynamic `toBase` (in meters) overrides for CSS units (`pixel`, `em`, `rem`)
+    /// when the document defines variables `ppi`/`dpi`, `em`, or `rem`.
+    private func cssToBaseOverrides(context: Context) -> [String: Double] {
+        let ppiVar = context.getVariable("ppi") ?? context.getVariable("dpi")
+        let emVar = context.getVariable("em")
+        let remVar = context.getVariable("rem")
+
+        guard ppiVar != nil || emVar != nil || remVar != nil else {
+            return [:]
+        }
+
+        let effectivePPI: Double
+        if let ppi = ppiVar?.numericValue, ppi > 0 {
+            effectivePPI = ppi
+        } else {
+            effectivePPI = 96.0
+        }
+        let pxToMeter = 0.0254 / effectivePPI
+
+        var overrides: [String: Double] = [
+            "pixel": pxToMeter,
+            "em": 16.0 * pxToMeter,
+            "rem": 16.0 * pxToMeter,
+        ]
+
+        if let emVal = emVar, let meters = lengthVariableInMeters(emVal, pxToMeter: pxToMeter) {
+            overrides["em"] = meters
+        }
+        if let remVal = remVar, let meters = lengthVariableInMeters(remVal, pxToMeter: pxToMeter) {
+            overrides["rem"] = meters
+        }
+
+        return overrides
+    }
+
+    private func lengthVariableInMeters(_ value: Value, pxToMeter: Double) -> Double? {
+        switch value {
+        case .unit(let v, "pixel", _) where v > 0:
+            return v * pxToMeter
+        case .unit(let v, let unitId, "length") where v > 0:
+            return unitConverter.convert(v, fromUnitId: unitId, toUnitId: "meter", toBaseOverrides: ["pixel": pxToMeter])
+        case .number(let v) where v > 0:
+            // Bare number assigned to `em = 14` or `rem = 18` is interpreted as px
+            return v * pxToMeter
+        default:
+            return nil
+        }
+    }
+
     // MARK: - Conversion
 
-    /// Convert a source value to a target unit or currency.
-    private func convert(_ source: Value, to target: String) -> Value {
+    /// Convert a source value to a target unit, currency, or timezone.
+    private func convert(_ source: Value, to target: String, context: Context) -> Value {
         let targetUpper = target.uppercased()
         let targetLower = target.lowercased()
 
@@ -529,9 +589,15 @@ public struct Evaluator {
             }
             return .undefined
 
-        // Unit conversion: 5 inches in cm
-        case .unit(let value, let fromId, _):
-            if let (convertedVal, toId, category) = unitConverter.convert(value, fromUnitId: fromId, toVariant: target) {
+        // Unit conversion: 5 inches in cm / 16 px in em / 1 in in px
+        case .unit(let value, let fromId, let fromCat):
+            let overrides = fromCat == "length" ? cssToBaseOverrides(context: context) : [:]
+            if let (convertedVal, toId, category) = unitConverter.convert(
+                value,
+                fromUnitId: fromId,
+                toVariant: target,
+                toBaseOverrides: overrides
+            ) {
                 return .unit(convertedVal, toId, category)
             }
             return .undefined
@@ -607,11 +673,14 @@ public struct Evaluator {
                 return .undefined
             }
 
-        // Date to unix timestamp
+        // Date to unix timestamp or target timezone (e.g. "now in Tokyo")
         case .date(let d):
             if targetLower == "unix" || targetLower == "timestamp" {
                 let ts = timestampConverter.toUnix(d)
                 return .number(ts)
+            }
+            if let formatted = TimeZoneConverter.formatTime(d, in: target) {
+                return .string(formatted)
             }
             return .undefined
 
@@ -648,12 +717,14 @@ public struct Evaluator {
     /// The amount of `value` in the currency or unit of `target`, for aggregating line results.
     /// Returns nil when there is no exchange rate for either currency, a unit id is unknown,
     /// or the two values are not both currencies or both units.
-    func amount(of value: Value, in target: Value) -> Double? {
+    func amount(of value: Value, in target: Value, context: Context? = nil) -> Double? {
         switch (value, target) {
         case (.currency(let v, let from), .currency(_, let to)):
             return from == to ? v : currencyConverter.convert(v, from: from, to: to)
-        case (.unit(let v, let from, _), .unit(_, let to, _)):
-            return from == to ? v : unitConverter.convert(v, fromUnitId: from, toUnitId: to)
+        case (.unit(let v, let from, let cat), .unit(_, let to, _)):
+            if from == to { return v }
+            let overrides = (cat == "length" && context != nil) ? cssToBaseOverrides(context: context!) : [:]
+            return unitConverter.convert(v, fromUnitId: from, toUnitId: to, toBaseOverrides: overrides)
         default:
             return nil
         }
@@ -731,17 +802,8 @@ public struct Evaluator {
     /// Convert a time-unit value to seconds for date arithmetic.
     /// Uses the unit's toBase factor from definitions (time base = seconds).
     private func secondsFromTimeUnit(_ value: Double, unitId: String) -> TimeInterval {
-        // Time category base unit is seconds; toBase gives factor relative to seconds.
-        for category in definitions.unitCategories {
-            if category.category == "time" {
-                for unit in category.units {
-                    if unit.id == unitId {
-                        if let factor = unit.toBase {
-                            return value * factor
-                        }
-                    }
-                }
-            }
+        if let (unit, cat) = definitions.unitsById[unitId], cat.category == "time", let factor = unit.toBase {
+            return value * factor
         }
         // Fallback: assume days
         return value * 86400
@@ -829,12 +891,8 @@ public struct Evaluator {
 
     /// Look up the display format string for a unit, falling back to the id itself.
     private func unitFormatString(unitId: String) -> String {
-        for category in definitions.unitCategories {
-            for unit in category.units {
-                if unit.id == unitId {
-                    return unit.format
-                }
-            }
+        if let (unit, _) = definitions.unitsById[unitId] {
+            return unit.format
         }
         return unitId
     }

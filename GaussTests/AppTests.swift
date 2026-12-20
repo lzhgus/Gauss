@@ -177,4 +177,74 @@ final class AppTests: XCTestCase {
         }
         wait(for: [clearedExpectation], timeout: 1.0)
     }
+
+    // MARK: - P1 App Tests
+
+    func testSyntaxHighlighterAppliesExactSpannedColors() throws {
+        let engine = try GaussEngine()
+        let line = "房租: 100 \"🏠\" + 5 km in m"
+        let results = engine.evaluateDocument(line)
+        let storage = NSTextStorage(string: line)
+
+        let highlighter = SyntaxHighlighter()
+        highlighter.apply(to: storage, results: results)
+
+        let nsLine = line as NSString
+        let kmRange = nsLine.range(of: "km")
+        let inRange = nsLine.range(of: "in")
+        let numRange = nsLine.range(of: "100")
+
+        XCTAssertEqual(storage.attribute(.foregroundColor, at: kmRange.location, effectiveRange: nil) as? NSColor, Theme.unitColor)
+        XCTAssertEqual(storage.attribute(.foregroundColor, at: inRange.location, effectiveRange: nil) as? NSColor, Theme.keywordColor)
+        XCTAssertEqual(storage.attribute(.foregroundColor, at: numRange.location, effectiveRange: nil) as? NSColor, Theme.numberColor)
+    }
+
+    func testDocumentControllerMigrationAndMultiNoteCRUD() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("GaussP1Test-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let legacyHistory = tempDir.appendingPathComponent("history")
+        try fm.createDirectory(at: legacyHistory, withIntermediateDirectories: true)
+        try "# Old Budget\n100 + 200".write(to: legacyHistory.appendingPathComponent("2026-01-01-000000.gauss"), atomically: true, encoding: .utf8)
+        try "# Current\n42 * 2".write(to: tempDir.appendingPathComponent("current.gauss"), atomically: true, encoding: .utf8)
+
+        let controller = DocumentController(baseDirectory: tempDir)
+        let notes = controller.listNotes()
+        XCTAssertEqual(notes.count, 2)
+        XCTAssertTrue(controller.loadCurrent().contains("42 * 2"))
+
+        // Search
+        let matched = controller.searchNotes(query: "Budget")
+        XCTAssertEqual(matched.count, 1)
+        XCTAssertEqual(matched[0].title, "Old Budget")
+
+        // Create & save new note
+        let created = controller.createNote()
+        controller.save(content: "# Trip\n500 usd in eur", for: created.id)
+        XCTAssertEqual(controller.listNotes().count, 3)
+
+        // Delete created note
+        controller.deleteNote(id: created.id)
+        XCTAssertEqual(controller.listNotes().count, 2)
+    }
+
+    func testDualStatePasteboardPrefersParsableValue() throws {
+        let engine = try GaussEngine()
+        let controller = CalculatorWindowController(engine: engine)
+        controller.calcTextView.string = "10 / 3"
+        controller.reevaluateCurrentDocument()
+
+        controller.resultView.triggerCopy(atLine: 0)
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), "3.33")
+        let parsable = NSPasteboard.general.string(forType: .gaussValue)
+        XCTAssertNotNil(parsable)
+        XCTAssertTrue(parsable?.hasPrefix("3.3333") ?? false)
+
+        // Paste into a fresh CalcTextView should insert lossless parsable value
+        let textView = CalcTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 100))
+        textView.string = ""
+        textView.paste(nil)
+        XCTAssertTrue(textView.string.hasPrefix("3.3333"))
+    }
 }

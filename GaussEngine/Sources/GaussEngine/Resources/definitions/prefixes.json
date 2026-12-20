@@ -25,6 +25,10 @@
     { "prefix": "kibi", "symbol": "Ki", "factor": 1024 },
     { "prefix": "mebi", "symbol": "Mi", "factor": 1048576 },
     { "prefix": "gibi", "symbol": "Gi", "factor": 1073741824 },
-    { "prefix": "tebi", "symbol": "Ti", "factor": 1099511627776 }
+    { "prefix": "tebi", "symbol": "Ti", "factor": 1099511627776 },
+    { "prefix": "pebi", "symbol": "Pi", "factor": 1125899906842624 },
+    { "prefix": "exbi", "symbol": "Ei", "factor": 1152921504606846976 },
+    { "prefix": "zebi", "symbol": "Zi", "factor": 1.1805916207174113e21 },
+    { "prefix": "yobi", "symbol": "Yi", "factor": 1.2089258196146292e24 }
   ]
 }

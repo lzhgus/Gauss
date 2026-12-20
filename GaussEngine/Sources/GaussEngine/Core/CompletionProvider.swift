@@ -41,7 +41,7 @@ public final class CompletionProvider {
         }
 
         // Keywords
-        let keywords = ["today", "tomorrow", "yesterday", "now", "sum", "total", "average", "prev"]
+        let keywords = ["today", "tomorrow", "yesterday", "now", "sum", "total", "grandtotal", "average", "prev"]
         for kw in keywords {
             allWords.append((word: kw, category: "keyword"))
         }

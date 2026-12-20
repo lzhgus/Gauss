@@ -73,12 +73,16 @@ public indirect enum Expression: Equatable {
 
     /// A special aggregate or reference token.
     case specialToken(SpecialToken)
+
+    /// Current time in a target timezone: `time in London`.
+    case timeInZone(String)
 }
 
 /// Aggregate and reference keywords that evaluate relative to the current context.
 public enum SpecialToken: String, Equatable, CaseIterable {
     case sum
     case total
+    case grandtotal
     case avg
     case average
     case prev

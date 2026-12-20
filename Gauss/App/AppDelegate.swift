@@ -49,6 +49,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         )
         debugLog("SPUStandardUpdaterController created (startingUpdater=\(!isRunningTests))")
 
+        // Build standard MainMenu (App / Edit / Window) for native macOS shortcuts
+        setupMainMenu()
+
+        // Apply menu bar / Dock activation policy
+        if !isRunningTests {
+            applyActivationPolicy()
+        }
+
         // Create the calculator window controller
         calculatorWindow = CalculatorWindowController(engine: engine)
         debugLog("CalculatorWindowController created")
@@ -157,8 +165,74 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func newCalculation() {
-        calculatorWindow.clearDocument()
+        calculatorWindow.createNewNote()
         showCalculator()
+    }
+
+    // MARK: - Main Menu & Activation Policy
+
+    func setupMainMenu() {
+        let mainMenu = NSMenu()
+
+        // App menu
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu(title: "Gauss")
+        appMenu.addItem(withTitle: "About Gauss", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        let prefsItem = NSMenuItem(title: "Preferences\u{2026}", action: #selector(openPreferencesAction), keyEquivalent: ",")
+        prefsItem.target = self
+        appMenu.addItem(prefsItem)
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Hide Gauss", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthersItem = NSMenuItem(title: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthersItem.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(hideOthersItem)
+        appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit Gauss", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        // Edit menu
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redoItem = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+        redoItem.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(redoItem)
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+
+        // Window menu
+        let windowMenuItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windowMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowMenuItem.submenu = windowMenu
+        mainMenu.addItem(windowMenuItem)
+
+        NSApp.mainMenu = mainMenu
+        NSApp.windowsMenu = windowMenu
+    }
+
+    @objc private func openPreferencesAction() {
+        showPreferences()
+    }
+
+    func applyActivationPolicy() {
+        let desiredPolicy: NSApplication.ActivationPolicy = Settings.shared.showInDock ? .regular : .accessory
+        if NSApp.activationPolicy() != desiredPolicy {
+            NSApp.setActivationPolicy(desiredPolicy)
+            if desiredPolicy == .regular {
+                NSApp.activate(ignoringOtherApps: true)
+            }
+        }
     }
 
     // MARK: - Preferences
@@ -195,6 +269,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Apply appearance mode
         applyAppearance()
+
+        // Apply Dock visibility policy (skip under XCTest)
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+            applyActivationPolicy()
+        }
     }
 
     private func applyAppearance() {

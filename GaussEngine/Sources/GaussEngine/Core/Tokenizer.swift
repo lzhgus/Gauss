@@ -1,6 +1,6 @@
 import Foundation
 
-/// Converts a raw input string into a sequence of ``Token``s.
+/// Converts a raw input string into a sequence of ``Token``s (with optional exact UTF-16 ``NSRange`` spans).
 public struct Tokenizer {
     private let definitions: DefinitionLoader
 
@@ -12,39 +12,90 @@ public struct Tokenizer {
 
     /// Tokenize one line of user input.
     public func tokenize(_ input: String) -> [Token] {
-        let trimmed = input.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return [] }
+        tokenizeWithSpans(input).map(\.token)
+    }
 
-        // 1. Header: starts with "# " (hash followed by space)
-        if trimmed.hasPrefix("# ") {
-            let title = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
-            return [.header(title)]
+    /// Tokenize one line of user input, returning each token paired with its exact
+    /// UTF-16 ``NSRange`` in the original `input` string (compatible with CJK and Emoji).
+    public func tokenizeWithSpans(_ input: String) -> [(token: Token, range: NSRange)] {
+        let scalars = Array(input.unicodeScalars)
+        guard !scalars.isEmpty else { return [] }
+
+        // Precompute cumulative UTF-16 offsets for O(1) exact NSRange creation
+        var utf16Offsets = [Int]()
+        utf16Offsets.reserveCapacity(scalars.count + 1)
+        var offset = 0
+        for sc in scalars {
+            utf16Offsets.append(offset)
+            offset += sc.utf16.count
         }
-        if trimmed == "#" {
-            return [.header("")]
+        utf16Offsets.append(offset)
+
+        func makeRange(_ startScalar: Int, _ endScalar: Int) -> NSRange {
+            let loc = utf16Offsets[startScalar]
+            let end = utf16Offsets[endScalar]
+            return NSRange(location: loc, length: max(0, end - loc))
+        }
+
+        // Trim leading and trailing whitespace via scalar indices (preserving original offsets)
+        var startIdx = 0
+        while startIdx < scalars.count && CharacterSet.whitespaces.contains(scalars[startIdx]) {
+            startIdx += 1
+        }
+        guard startIdx < scalars.count else { return [] }
+
+        var endIdx = scalars.count
+        while endIdx > startIdx && CharacterSet.whitespaces.contains(scalars[endIdx - 1]) {
+            endIdx -= 1
+        }
+
+        // 1. Header: starts with "# " (hash followed by space) or is standalone "#"
+        if scalars[startIdx].value == UInt32(UnicodeScalar("#").value) {
+            if startIdx + 1 == endIdx {
+                // "#" (possibly with trailing spaces, e.g. "# ")
+                return [(.header(""), makeRange(startIdx, endIdx))]
+            }
+            if startIdx + 1 < scalars.count && CharacterSet.whitespaces.contains(scalars[startIdx + 1]) {
+                let titleStr = String(String.UnicodeScalarView(scalars[(startIdx + 2)..<endIdx]))
+                    .trimmingCharacters(in: .whitespaces)
+                return [(.header(titleStr), makeRange(startIdx, endIdx))]
+            }
         }
 
         // 2. Comment: starts with "//"
-        if trimmed.hasPrefix("//") {
-            let text = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
-            return [.comment(text)]
+        if startIdx + 1 < endIdx,
+           scalars[startIdx].value == UInt32(UnicodeScalar("/").value),
+           scalars[startIdx + 1].value == UInt32(UnicodeScalar("/").value) {
+            let text = String(String.UnicodeScalarView(scalars[(startIdx + 2)..<endIdx]))
+                .trimmingCharacters(in: .whitespaces)
+            return [(.comment(text), makeRange(startIdx, endIdx))]
         }
 
         // 3. Label: "SomeText: rest" — the part before ":" must be letters/spaces only
-        if let colonIdx = trimmed.firstIndex(of: ":") {
-            let before = String(trimmed[trimmed.startIndex..<colonIdx])
-                .trimmingCharacters(in: .whitespaces)
-            let after  = String(trimmed[trimmed.index(after: colonIdx)...])
+        if let colonScalarIdx = (startIdx..<endIdx).first(where: { scalars[$0].value == UInt32(UnicodeScalar(":").value) }) {
+            let before = String(String.UnicodeScalarView(scalars[startIdx..<colonScalarIdx]))
                 .trimmingCharacters(in: .whitespaces)
             if isValidLabel(before) {
-                var tokens: [Token] = [.label(before)]
-                tokens.append(contentsOf: tokenizeExpression(after))
-                return tokens
+                var results: [(token: Token, range: NSRange)] = [
+                    (.label(before), makeRange(startIdx, colonScalarIdx + 1))
+                ]
+                results.append(contentsOf: tokenizeExpression(
+                    scalars: scalars,
+                    utf16Offsets: utf16Offsets,
+                    from: colonScalarIdx + 1,
+                    to: endIdx
+                ))
+                return results
             }
         }
 
         // 4. Expression
-        return tokenizeExpression(trimmed)
+        return tokenizeExpression(
+            scalars: scalars,
+            utf16Offsets: utf16Offsets,
+            from: startIdx,
+            to: endIdx
+        )
     }
 
     // MARK: - Label validation
@@ -59,12 +110,22 @@ public struct Tokenizer {
 
     // MARK: - Expression tokenizer (character scanner)
 
-    private func tokenizeExpression(_ input: String) -> [Token] {
-        var tokens: [Token] = []
-        let scalars = Array(input.unicodeScalars)
-        var idx = 0
+    private func tokenizeExpression(
+        scalars: [Unicode.Scalar],
+        utf16Offsets: [Int],
+        from startLimit: Int,
+        to endLimit: Int
+    ) -> [(token: Token, range: NSRange)] {
+        var results: [(token: Token, range: NSRange)] = []
+        var idx = startLimit
 
-        while idx < scalars.count {
+        func makeRange(_ startScalar: Int, _ endScalar: Int) -> NSRange {
+            let loc = utf16Offsets[startScalar]
+            let end = utf16Offsets[endScalar]
+            return NSRange(location: loc, length: max(0, end - loc))
+        }
+
+        while idx < endLimit {
             let sc = scalars[idx]
 
             // ── Whitespace ────────────────────────────────────────────────
@@ -75,30 +136,31 @@ public struct Tokenizer {
 
             // ── Double-quoted string ──────────────────────────────────────
             if sc.value == UInt32(UnicodeScalar("\"").value) {
+                let tokenStart = idx
                 idx += 1
                 var str = ""
-                while idx < scalars.count && scalars[idx].value != UInt32(UnicodeScalar("\"").value) {
+                while idx < endLimit && scalars[idx].value != UInt32(UnicodeScalar("\"").value) {
                     str.unicodeScalars.append(scalars[idx])
                     idx += 1
                 }
-                if idx < scalars.count { idx += 1 } // consume closing "
-                tokens.append(.string(str))
+                if idx < endLimit { idx += 1 } // consume closing "
+                results.append((.string(str), makeRange(tokenStart, idx)))
                 continue
             }
 
             // ── Hex color: # followed by exactly 6 hex digits ────────────
             if sc.value == UInt32(UnicodeScalar("#").value) {
-                let remaining = scalars[(idx + 1)...]
-                if remaining.count >= 6 {
-                    let hexSlice = remaining.prefix(6)
+                let tokenStart = idx
+                let remainingCount = endLimit - (idx + 1)
+                if remainingCount >= 6 {
+                    let hexSlice = scalars[(idx + 1)..<(idx + 7)]
                     let all6Hex  = hexSlice.allSatisfy { isHexDigit($0) }
-                    // Must be exactly 6 — next char (if any) must not be hex
                     let after6 = idx + 7
-                    let notContinued = after6 >= scalars.count || !isHexDigit(scalars[after6])
+                    let notContinued = after6 >= endLimit || !isHexDigit(scalars[after6])
                     if all6Hex && notContinued {
                         let hexStr = String(String.UnicodeScalarView(hexSlice))
-                        tokens.append(.hexColor(hexStr))
                         idx += 7
+                        results.append((.hexColor(hexStr), makeRange(tokenStart, idx)))
                         continue
                     }
                 }
@@ -107,22 +169,42 @@ public struct Tokenizer {
                 continue
             }
 
-            // ── Currency symbols ──────────────────────────────────────────
-            if let currencyCode = currencyCodeForScalar(sc) {
+            // ── Degree symbols: °C, °F, ° ────────────────────────────────
+            if sc.value == 0x00B0 {
+                let tokenStart = idx
                 idx += 1
-                // Some symbols are multi-scalar (e.g., "A$") — handled by
-                // matching the full symbol string below; single-scalar handled here.
-                // Scan the following number.
-                let (value, newIdx) = scanDouble(scalars: scalars, from: idx)
+                if idx < endLimit {
+                    let next = scalars[idx]
+                    let isCF = next.value == UInt32(UnicodeScalar("C").value)
+                        || next.value == UInt32(UnicodeScalar("c").value)
+                        || next.value == UInt32(UnicodeScalar("F").value)
+                        || next.value == UInt32(UnicodeScalar("f").value)
+                    let notFollowedByLetter = (idx + 1 >= endLimit) || !isLetter(scalars[idx + 1])
+                    if isCF && notFollowedByLetter {
+                        idx += 1
+                        let unitStr = String(String.UnicodeScalarView(scalars[tokenStart..<idx]))
+                        results.append((.identifier(unitStr), makeRange(tokenStart, idx)))
+                        continue
+                    }
+                }
+                results.append((.identifier("°"), makeRange(tokenStart, idx)))
+                continue
+            }
+
+            // ── Currency symbols (non-letter symbols only) ───────────────
+            if let currencyCode = currencyCodeForScalar(sc) {
+                let tokenStart = idx
+                idx += 1
+                let (value, newIdx) = scanDouble(scalars: scalars, from: idx, limit: endLimit)
                 if let v = value {
-                    tokens.append(.currency(v, currencyCode))
                     idx = newIdx
-                    if consumeAttachedMultiplyX(scalars: scalars, at: &idx) {
-                        tokens.append(.op(.multiply))
+                    results.append((.currency(v, currencyCode), makeRange(tokenStart, idx)))
+                    let xStart = idx
+                    if consumeAttachedMultiplyX(scalars: scalars, at: &idx, limit: endLimit) {
+                        results.append((.op(.multiply), makeRange(xStart, idx)))
                     }
                 } else {
-                    // Not followed by a number — emit identifier of symbol
-                    tokens.append(.identifier(String(sc)))
+                    results.append((.identifier(String(sc)), makeRange(tokenStart, idx)))
                 }
                 continue
             }
@@ -130,93 +212,92 @@ public struct Tokenizer {
             // ── Numbers (digits or leading decimal point, possibly with 0x/0b/0o prefix) ──
             if isDigit(sc) || (
                 sc.value == UInt32(UnicodeScalar(".").value)
-                && idx + 1 < scalars.count
+                && idx + 1 < endLimit
                 && isDigit(scalars[idx + 1])
             ) {
+                let tokenStart = idx
                 // Look for 0x / 0b / 0o prefixes
-                if sc.value == UInt32(UnicodeScalar("0").value) && idx + 1 < scalars.count {
+                if sc.value == UInt32(UnicodeScalar("0").value) && idx + 1 < endLimit {
                     let next = scalars[idx + 1]
                     if next.value == UInt32(UnicodeScalar("x").value) || next.value == UInt32(UnicodeScalar("X").value) {
-                        // Hex integer
                         idx += 2
                         let start = idx
-                        while idx < scalars.count && isHexDigit(scalars[idx]) { idx += 1 }
+                        while idx < endLimit && isHexDigit(scalars[idx]) { idx += 1 }
                         let hexStr = String(String.UnicodeScalarView(scalars[start..<idx]))
                         let value  = Int(hexStr, radix: 16) ?? 0
-                        tokens.append(.hexNumber(value))
+                        results.append((.hexNumber(value), makeRange(tokenStart, idx)))
                         continue
                     }
                     if next.value == UInt32(UnicodeScalar("b").value) || next.value == UInt32(UnicodeScalar("B").value) {
-                        // Binary integer
                         idx += 2
                         let start = idx
-                        while idx < scalars.count && isBinaryDigit(scalars[idx]) { idx += 1 }
+                        while idx < endLimit && isBinaryDigit(scalars[idx]) { idx += 1 }
                         let binStr = String(String.UnicodeScalarView(scalars[start..<idx]))
                         let value  = Int(binStr, radix: 2) ?? 0
-                        tokens.append(.binaryNumber(value))
+                        results.append((.binaryNumber(value), makeRange(tokenStart, idx)))
                         continue
                     }
                     if next.value == UInt32(UnicodeScalar("o").value) || next.value == UInt32(UnicodeScalar("O").value) {
-                        // Octal integer
                         idx += 2
                         let start = idx
-                        while idx < scalars.count && isOctalDigit(scalars[idx]) { idx += 1 }
+                        while idx < endLimit && isOctalDigit(scalars[idx]) { idx += 1 }
                         let octStr = String(String.UnicodeScalarView(scalars[start..<idx]))
                         let value  = Int(octStr, radix: 8) ?? 0
-                        tokens.append(.octalNumber(value))
+                        results.append((.octalNumber(value), makeRange(tokenStart, idx)))
                         continue
                     }
                 }
 
                 // Regular decimal number
-                let (value, newIdx) = scanDouble(scalars: scalars, from: idx)
+                let (value, newIdx) = scanDouble(scalars: scalars, from: idx, limit: endLimit)
                 idx = newIdx
                 let numValue = value ?? 0.0
 
                 // Check for percentage immediately after number (no space)
-                if idx < scalars.count && scalars[idx].value == UInt32(UnicodeScalar("%").value) {
-                    tokens.append(.percentage(numValue))
+                if idx < endLimit && scalars[idx].value == UInt32(UnicodeScalar("%").value) {
                     idx += 1
+                    results.append((.percentage(numValue), makeRange(tokenStart, idx)))
                     continue
                 }
 
                 // Check for scale suffix immediately after number (no space)
-                if let (scale, afterScale) = scanScaleSuffix(scalars: scalars, from: idx) {
-                    tokens.append(.number(numValue * scale))
+                if let (scale, afterScale) = scanScaleSuffix(scalars: scalars, from: idx, limit: endLimit) {
                     idx = afterScale
+                    results.append((.number(numValue * scale), makeRange(tokenStart, idx)))
                     continue
                 }
 
-                tokens.append(.number(numValue))
-                if consumeAttachedMultiplyX(scalars: scalars, at: &idx) {
-                    tokens.append(.op(.multiply))
+                results.append((.number(numValue), makeRange(tokenStart, idx)))
+                let xStart = idx
+                if consumeAttachedMultiplyX(scalars: scalars, at: &idx, limit: endLimit) {
+                    results.append((.op(.multiply), makeRange(xStart, idx)))
                 }
                 continue
             }
 
             // ── Letter sequences (keywords, identifiers, rgb, scales) ─────
             if isLetter(sc) {
-                let start = idx
-                while idx < scalars.count && (isLetter(scalars[idx]) || isDigit(scalars[idx])) {
+                let tokenStart = idx
+                while idx < endLimit && (isLetter(scalars[idx]) || isDigit(scalars[idx]) || isSuperscript(scalars[idx])) {
                     idx += 1
                 }
-                let word = String(String.UnicodeScalarView(scalars[start..<idx]))
+                let word = String(String.UnicodeScalarView(scalars[tokenStart..<idx]))
 
                 // Standalone multiplication 'x'/'X' between value tokens (e.g., "5 x 4", "(2+1) x 3")
                 // without interfering with variable names like "x = 5" or "x + 1".
                 if (word == "x" || word == "X"),
-                   isValueEndingToken(tokens.last),
-                   isNextScalarValueStart(scalars: scalars, from: idx) {
-                    tokens.append(.op(.multiply))
+                   isValueEndingToken(results.last?.token),
+                   isNextScalarValueStart(scalars: scalars, from: idx, limit: endLimit) {
+                    results.append((.op(.multiply), makeRange(tokenStart, idx)))
                     continue
                 }
 
                 // Special case: rgb(R, G, B)
                 if word.lowercased() == "rgb" {
-                    if idx < scalars.count && scalars[idx].value == UInt32(UnicodeScalar("(").value) {
-                        if let (r, g, b, afterRgb) = scanRgb(scalars: scalars, from: idx) {
-                            tokens.append(.rgbColor(r, g, b))
+                    if idx < endLimit && scalars[idx].value == UInt32(UnicodeScalar("(").value) {
+                        if let (r, g, b, afterRgb) = scanRgb(scalars: scalars, from: idx, limit: endLimit) {
                             idx = afterRgb
+                            results.append((.rgbColor(r, g, b), makeRange(tokenStart, idx)))
                             continue
                         }
                     }
@@ -224,133 +305,132 @@ public struct Tokenizer {
 
                 // Try multi-word operators first (e.g., "multiplied by", "divided by")
                 if let (keyword, afterKeyword) = tryMatchMultiWordOperator(
-                    word: word, scalars: scalars, from: idx
+                    word: word, scalars: scalars, from: idx, limit: endLimit
                 ) {
-                    tokens.append(keyword)
                     idx = afterKeyword
+                    results.append((keyword, makeRange(tokenStart, idx)))
                     continue
                 }
 
                 // Single-word keyword check (in, to, as, of, on, off, from, times, plus, minus, divide)
                 if let kw = keywordFor(word) {
-                    tokens.append(.keyword(kw))
+                    results.append((.keyword(kw), makeRange(tokenStart, idx)))
                     continue
                 }
 
                 if let (phrase, afterPhrase) = tryMatchMultiWordVariant(
-                    word: word, scalars: scalars, from: idx
+                    word: word, scalars: scalars, from: idx, limit: endLimit
                 ) {
-                    tokens.append(.identifier(phrase))
                     idx = afterPhrase
+                    results.append((.identifier(phrase), makeRange(tokenStart, idx)))
                     continue
                 }
 
-                // Scale suffix: "billion", "million", "thousand" — but only when
-                // the previous token is a number.
+                // Scale suffix: "billion", "million", "thousand" — only when previous token is a number.
                 if let multiplier = definitions.scales[word] {
-                    if case .number(let prev) = tokens.last {
-                        tokens[tokens.count - 1] = .number(prev * multiplier)
+                    if let last = results.last, case .number(let prev) = last.token {
+                        let mergedRange = NSRange(
+                            location: last.range.location,
+                            length: max(0, utf16Offsets[idx] - last.range.location)
+                        )
+                        results[results.count - 1] = (.number(prev * multiplier), mergedRange)
                         continue
                     }
-                    // Otherwise fall through to identifier
                 }
 
                 // Natural language operators from definitions (single-word ones)
-                // Note: multi-word handled above; avoid re-matching keywords already handled
                 if let op = definitions.operators[word.lowercased()] {
-                    // Only emit as op when not already covered by Keyword
-                    tokens.append(.op(op))
+                    results.append((.op(op), makeRange(tokenStart, idx)))
                     continue
                 }
 
-                tokens.append(.identifier(word))
+                results.append((.identifier(word), makeRange(tokenStart, idx)))
                 continue
             }
 
             // ── Operators and punctuation ─────────────────────────────────
+            let tokenStart = idx
 
-            // += / -= / *= / /= etc.
             if sc.value == UInt32(UnicodeScalar("+").value) {
-                if idx + 1 < scalars.count && scalars[idx + 1].value == UInt32(UnicodeScalar("=").value) {
-                    tokens.append(.compoundAssignment(.add))
+                if idx + 1 < endLimit && scalars[idx + 1].value == UInt32(UnicodeScalar("=").value) {
                     idx += 2
+                    results.append((.compoundAssignment(.add), makeRange(tokenStart, idx)))
                 } else {
-                    tokens.append(.op(.add))
                     idx += 1
+                    results.append((.op(.add), makeRange(tokenStart, idx)))
                 }
                 continue
             }
             if sc.value == UInt32(UnicodeScalar("-").value) {
-                if idx + 1 < scalars.count && scalars[idx + 1].value == UInt32(UnicodeScalar("=").value) {
-                    tokens.append(.compoundAssignment(.subtract))
+                if idx + 1 < endLimit && scalars[idx + 1].value == UInt32(UnicodeScalar("=").value) {
                     idx += 2
+                    results.append((.compoundAssignment(.subtract), makeRange(tokenStart, idx)))
                 } else {
-                    tokens.append(.op(.subtract))
                     idx += 1
+                    results.append((.op(.subtract), makeRange(tokenStart, idx)))
                 }
                 continue
             }
             if sc.value == UInt32(UnicodeScalar("*").value) {
-                if idx + 1 < scalars.count && scalars[idx + 1].value == UInt32(UnicodeScalar("=").value) {
-                    tokens.append(.compoundAssignment(.multiply))
+                if idx + 1 < endLimit && scalars[idx + 1].value == UInt32(UnicodeScalar("=").value) {
                     idx += 2
+                    results.append((.compoundAssignment(.multiply), makeRange(tokenStart, idx)))
                 } else {
-                    tokens.append(.op(.multiply))
                     idx += 1
+                    results.append((.op(.multiply), makeRange(tokenStart, idx)))
                 }
                 continue
             }
             if sc.value == UInt32(UnicodeScalar("/").value) {
-                if idx + 1 < scalars.count && scalars[idx + 1].value == UInt32(UnicodeScalar("=").value) {
-                    tokens.append(.compoundAssignment(.divide))
+                if idx + 1 < endLimit && scalars[idx + 1].value == UInt32(UnicodeScalar("=").value) {
                     idx += 2
+                    results.append((.compoundAssignment(.divide), makeRange(tokenStart, idx)))
                 } else {
-                    tokens.append(.op(.divide))
                     idx += 1
+                    results.append((.op(.divide), makeRange(tokenStart, idx)))
                 }
                 continue
             }
             if sc.value == UInt32(UnicodeScalar("^").value) {
-                tokens.append(.op(.power))
                 idx += 1
+                results.append((.op(.power), makeRange(tokenStart, idx)))
                 continue
             }
             if sc.value == UInt32(UnicodeScalar("%").value) {
-                // Standalone % (not after a number — those are handled above)
-                tokens.append(.op(.mod))
                 idx += 1
+                results.append((.op(.mod), makeRange(tokenStart, idx)))
                 continue
             }
             if sc.value == UInt32(UnicodeScalar("=").value) {
-                tokens.append(.assignment)
                 idx += 1
+                results.append((.assignment, makeRange(tokenStart, idx)))
                 continue
             }
             if sc.value == UInt32(UnicodeScalar("(").value) {
-                tokens.append(.leftParen)
                 idx += 1
+                results.append((.leftParen, makeRange(tokenStart, idx)))
                 continue
             }
             if sc.value == UInt32(UnicodeScalar(")").value) {
-                tokens.append(.rightParen)
                 idx += 1
+                results.append((.rightParen, makeRange(tokenStart, idx)))
                 continue
             }
 
             // Unicode arithmetic operators: × (U+00D7), ÷ (U+00F7), − (U+2212)
             if sc.value == 0x00D7 {
-                tokens.append(.op(.multiply))
                 idx += 1
+                results.append((.op(.multiply), makeRange(tokenStart, idx)))
                 continue
             }
             if sc.value == 0x00F7 {
-                tokens.append(.op(.divide))
                 idx += 1
+                results.append((.op(.divide), makeRange(tokenStart, idx)))
                 continue
             }
             if sc.value == 0x2212 {
-                tokens.append(.op(.subtract))
                 idx += 1
+                results.append((.op(.subtract), makeRange(tokenStart, idx)))
                 continue
             }
 
@@ -358,24 +438,22 @@ public struct Tokenizer {
             idx += 1
         }
 
-        return tokens
+        return results
     }
 
     // MARK: - Scanning helpers
 
-    /// Consumes an attached multiplication 'x'/'X' immediately after a number or currency
-    /// when directly followed by a digit, leading decimal point, or '(' (e.g., `5x4`, `10x20`).
-    private func consumeAttachedMultiplyX(scalars: [Unicode.Scalar], at idx: inout Int) -> Bool {
-        guard idx < scalars.count else { return false }
+    private func consumeAttachedMultiplyX(scalars: [Unicode.Scalar], at idx: inout Int, limit: Int) -> Bool {
+        guard idx < limit else { return false }
         let sc = scalars[idx]
         guard sc.value == UInt32(UnicodeScalar("x").value) || sc.value == UInt32(UnicodeScalar("X").value) else {
             return false
         }
         let nextIdx = idx + 1
-        guard nextIdx < scalars.count else { return false }
+        guard nextIdx < limit else { return false }
         let next = scalars[nextIdx]
         let followedByValue = isDigit(next)
-            || (next.value == UInt32(UnicodeScalar(".").value) && nextIdx + 1 < scalars.count && isDigit(scalars[nextIdx + 1]))
+            || (next.value == UInt32(UnicodeScalar(".").value) && nextIdx + 1 < limit && isDigit(scalars[nextIdx + 1]))
             || next.value == UInt32(UnicodeScalar("(").value)
         guard followedByValue else { return false }
         idx += 1
@@ -392,16 +470,16 @@ public struct Tokenizer {
         }
     }
 
-    private func isNextScalarValueStart(scalars: [Unicode.Scalar], from start: Int) -> Bool {
+    private func isNextScalarValueStart(scalars: [Unicode.Scalar], from start: Int, limit: Int) -> Bool {
         var peek = start
-        while peek < scalars.count && CharacterSet.whitespaces.contains(scalars[peek]) {
+        while peek < limit && CharacterSet.whitespaces.contains(scalars[peek]) {
             peek += 1
         }
-        guard peek < scalars.count else { return false }
+        guard peek < limit else { return false }
         let sc = scalars[peek]
         if isDigit(sc) { return true }
         if sc.value == UInt32(UnicodeScalar(".").value),
-           peek + 1 < scalars.count,
+           peek + 1 < limit,
            isDigit(scalars[peek + 1]) {
             return true
         }
@@ -410,36 +488,32 @@ public struct Tokenizer {
         return false
     }
 
-    /// Scan a Double starting at `from`. Returns (value, nextIndex) or (nil, from).
-    private func scanDouble(scalars: [Unicode.Scalar], from start: Int) -> (Double?, Int) {
+    private func scanDouble(scalars: [Unicode.Scalar], from start: Int, limit: Int) -> (Double?, Int) {
         var idx = start
         var str = ""
-        while idx < scalars.count && isDigit(scalars[idx]) {
+        while idx < limit && isDigit(scalars[idx]) {
             str.unicodeScalars.append(scalars[idx])
             idx += 1
         }
-        // Consume thousands-separator commas (e.g., 1,234 or 1,000,000) only when preceded
-        // by 1-3 integer digits and followed by strictly 3 digits (the 4th char is not a digit).
         if !str.isEmpty && str.count <= 3 {
-            while idx < scalars.count
+            while idx < limit
                 && scalars[idx].value == UInt32(UnicodeScalar(",").value)
-                && idx + 3 < scalars.count
+                && idx + 3 < limit
                 && isDigit(scalars[idx + 1])
                 && isDigit(scalars[idx + 2])
                 && isDigit(scalars[idx + 3])
-                && (idx + 4 >= scalars.count || !isDigit(scalars[idx + 4])) {
+                && (idx + 4 >= limit || !isDigit(scalars[idx + 4])) {
                 str.unicodeScalars.append(scalars[idx + 1])
                 str.unicodeScalars.append(scalars[idx + 2])
                 str.unicodeScalars.append(scalars[idx + 3])
                 idx += 4
             }
         }
-        if idx < scalars.count && scalars[idx].value == UInt32(UnicodeScalar(".").value) {
-            // Check next is digit
-            if idx + 1 < scalars.count && isDigit(scalars[idx + 1]) {
-                str.unicodeScalars.append(scalars[idx])   // "."
+        if idx < limit && scalars[idx].value == UInt32(UnicodeScalar(".").value) {
+            if idx + 1 < limit && isDigit(scalars[idx + 1]) {
+                str.unicodeScalars.append(scalars[idx])
                 idx += 1
-                while idx < scalars.count && isDigit(scalars[idx]) {
+                while idx < limit && isDigit(scalars[idx]) {
                     str.unicodeScalars.append(scalars[idx])
                     idx += 1
                 }
@@ -451,12 +525,10 @@ public struct Tokenizer {
         return (value, idx)
     }
 
-    /// Try to match a scale suffix immediately after a number (no spaces).
-    /// Returns (multiplier, nextIndex) or nil.
-    private func scanScaleSuffix(scalars: [Unicode.Scalar], from start: Int) -> (Double, Int)? {
-        guard start < scalars.count, isLetter(scalars[start]) else { return nil }
+    private func scanScaleSuffix(scalars: [Unicode.Scalar], from start: Int, limit: Int) -> (Double, Int)? {
+        guard start < limit, isLetter(scalars[start]) else { return nil }
         var idx = start
-        while idx < scalars.count && isLetter(scalars[idx]) { idx += 1 }
+        while idx < limit && isLetter(scalars[idx]) { idx += 1 }
         let word = String(String.UnicodeScalarView(scalars[start..<idx]))
         if let multiplier = definitions.scales[word] {
             return (multiplier, idx)
@@ -464,35 +536,33 @@ public struct Tokenizer {
         return nil
     }
 
-    /// Scan rgb(R, G, B) starting at the "(" index.
-    private func scanRgb(scalars: [Unicode.Scalar], from parenIdx: Int) -> (Int, Int, Int, Int)? {
-        var idx = parenIdx + 1  // skip "("
-        // Skip whitespace
-        while idx < scalars.count && CharacterSet.whitespaces.contains(scalars[idx]) { idx += 1 }
-        guard let (r, idx2) = scanInt(scalars: scalars, from: idx) else { return nil }
+    private func scanRgb(scalars: [Unicode.Scalar], from parenIdx: Int, limit: Int) -> (Int, Int, Int, Int)? {
+        var idx = parenIdx + 1
+        while idx < limit && CharacterSet.whitespaces.contains(scalars[idx]) { idx += 1 }
+        guard let (r, idx2) = scanInt(scalars: scalars, from: idx, limit: limit) else { return nil }
         var i = idx2
-        while i < scalars.count && CharacterSet.whitespaces.contains(scalars[i]) { i += 1 }
-        guard i < scalars.count && scalars[i].value == UInt32(UnicodeScalar(",").value) else { return nil }
+        while i < limit && CharacterSet.whitespaces.contains(scalars[i]) { i += 1 }
+        guard i < limit && scalars[i].value == UInt32(UnicodeScalar(",").value) else { return nil }
         i += 1
-        while i < scalars.count && CharacterSet.whitespaces.contains(scalars[i]) { i += 1 }
-        guard let (g, idx3) = scanInt(scalars: scalars, from: i) else { return nil }
+        while i < limit && CharacterSet.whitespaces.contains(scalars[i]) { i += 1 }
+        guard let (g, idx3) = scanInt(scalars: scalars, from: i, limit: limit) else { return nil }
         i = idx3
-        while i < scalars.count && CharacterSet.whitespaces.contains(scalars[i]) { i += 1 }
-        guard i < scalars.count && scalars[i].value == UInt32(UnicodeScalar(",").value) else { return nil }
+        while i < limit && CharacterSet.whitespaces.contains(scalars[i]) { i += 1 }
+        guard i < limit && scalars[i].value == UInt32(UnicodeScalar(",").value) else { return nil }
         i += 1
-        while i < scalars.count && CharacterSet.whitespaces.contains(scalars[i]) { i += 1 }
-        guard let (b, idx4) = scanInt(scalars: scalars, from: i) else { return nil }
+        while i < limit && CharacterSet.whitespaces.contains(scalars[i]) { i += 1 }
+        guard let (b, idx4) = scanInt(scalars: scalars, from: i, limit: limit) else { return nil }
         i = idx4
-        while i < scalars.count && CharacterSet.whitespaces.contains(scalars[i]) { i += 1 }
-        guard i < scalars.count && scalars[i].value == UInt32(UnicodeScalar(")").value) else { return nil }
+        while i < limit && CharacterSet.whitespaces.contains(scalars[i]) { i += 1 }
+        guard i < limit && scalars[i].value == UInt32(UnicodeScalar(")").value) else { return nil }
         i += 1
         return (r, g, b, i)
     }
 
-    private func scanInt(scalars: [Unicode.Scalar], from start: Int) -> (Int, Int)? {
+    private func scanInt(scalars: [Unicode.Scalar], from start: Int, limit: Int) -> (Int, Int)? {
         var idx = start
         var str = ""
-        while idx < scalars.count && isDigit(scalars[idx]) {
+        while idx < limit && isDigit(scalars[idx]) {
             str.unicodeScalars.append(scalars[idx])
             idx += 1
         }
@@ -502,7 +572,6 @@ public struct Tokenizer {
 
     // MARK: - Keyword / operator mapping
 
-    /// Maps a single word to a ``Keyword`` if applicable.
     private func keywordFor(_ word: String) -> Keyword? {
         switch word.lowercased() {
         case "in":     return .in
@@ -520,21 +589,18 @@ public struct Tokenizer {
         }
     }
 
-    /// Try to match multi-word operators like "multiplied by" or "divided by".
-    /// Returns (token, nextIndex) if matched, nil otherwise.
     private func tryMatchMultiWordOperator(
         word: String,
         scalars: [Unicode.Scalar],
-        from afterFirstWord: Int
+        from afterFirstWord: Int,
+        limit: Int
     ) -> (Token, Int)? {
-        // Build candidate multi-word strings by looking ahead through words
         var peek = afterFirstWord
-        // Skip whitespace
-        while peek < scalars.count && CharacterSet.whitespaces.contains(scalars[peek]) { peek += 1 }
-        guard peek < scalars.count && isLetter(scalars[peek]) else { return nil }
+        while peek < limit && CharacterSet.whitespaces.contains(scalars[peek]) { peek += 1 }
+        guard peek < limit && isLetter(scalars[peek]) else { return nil }
 
         let secondStart = peek
-        while peek < scalars.count && isLetter(scalars[peek]) { peek += 1 }
+        while peek < limit && isLetter(scalars[peek]) { peek += 1 }
         let secondWord = String(String.UnicodeScalarView(scalars[secondStart..<peek]))
 
         let multiWord = "\(word.lowercased()) \(secondWord.lowercased())"
@@ -547,17 +613,18 @@ public struct Tokenizer {
     private func tryMatchMultiWordVariant(
         word: String,
         scalars: [Unicode.Scalar],
-        from afterFirstWord: Int
+        from afterFirstWord: Int,
+        limit: Int
     ) -> (String, Int)? {
         var words = [word]
         var ends = [afterFirstWord]
         var peek = afterFirstWord
 
         for _ in 0..<4 {
-            while peek < scalars.count && CharacterSet.whitespaces.contains(scalars[peek]) { peek += 1 }
-            guard peek < scalars.count && isLetter(scalars[peek]) else { break }
+            while peek < limit && CharacterSet.whitespaces.contains(scalars[peek]) { peek += 1 }
+            guard peek < limit && isLetter(scalars[peek]) else { break }
             let start = peek
-            while peek < scalars.count && (isLetter(scalars[peek]) || isDigit(scalars[peek])) {
+            while peek < limit && (isLetter(scalars[peek]) || isDigit(scalars[peek]) || isSuperscript(scalars[peek])) {
                 peek += 1
             }
             let next = String(String.UnicodeScalarView(scalars[start..<peek]))
@@ -571,7 +638,9 @@ public struct Tokenizer {
         for i in stride(from: words.count, through: 2, by: -1) {
             let phrase = words[0..<i].joined(separator: " ")
             let lower = phrase.lowercased()
-            if definitions.currencyByVariant[lower] != nil || definitions.unitsByVariant[lower] != nil {
+            if definitions.currencyByVariant[lower] != nil
+                || definitions.unitsByVariant[lower] != nil
+                || TimeZoneConverter.isKnownLocation(phrase) {
                 return (phrase, ends[i - 1])
             }
         }
@@ -580,10 +649,11 @@ public struct Tokenizer {
 
     // MARK: - Currency symbol lookup
 
-    /// Returns the currency code for a currency Unicode scalar, or nil.
-    /// Scans the currencies list in definition order so the first matching currency
-    /// wins (JPY is listed before CNY, so ¥ maps to JPY as expected).
+    /// Returns the currency code for a non-letter single-scalar currency symbol (e.g. $, €, £, ¥, ₿),
+    /// or nil. Never matches letters so identifiers like `m2`, `R`, `L`, `K` are never hijacked.
     private func currencyCodeForScalar(_ sc: Unicode.Scalar) -> String? {
+        guard !isLetter(sc) else { return nil }
+        if sc.value == 0x20BF { return "BTC" } // ₿
         let str = String(sc)
         for currency in definitions.currencies {
             if currency.symbol == str {
@@ -601,6 +671,10 @@ public struct Tokenizer {
 
     private func isLetter(_ sc: Unicode.Scalar) -> Bool {
         CharacterSet.letters.contains(sc)
+    }
+
+    private func isSuperscript(_ sc: Unicode.Scalar) -> Bool {
+        sc.value == 0x00B2 || sc.value == 0x00B3 // ² and ³
     }
 
     private func isHexDigit(_ sc: Unicode.Scalar) -> Bool {

@@ -8,12 +8,36 @@ public struct CurrencyDefinition: Codable, Equatable {
     public let symbol: String
     public let variants: [String]
     public let format: String
+    /// Optional symbol position: `"prefix"` (default) or `"suffix"`.
+    public let symbolPosition: String?
 
-    public init(code: String, symbol: String, variants: [String], format: String) {
+    public init(
+        code: String,
+        symbol: String,
+        variants: [String],
+        format: String,
+        symbolPosition: String? = nil
+    ) {
         self.code = code
         self.symbol = symbol
         self.variants = variants
         self.format = format
+        self.symbolPosition = symbolPosition
+    }
+}
+
+// MARK: - PrefixDefinition
+
+/// A metric (SI) or binary (IEC) prefix definition loaded from prefixes.json.
+public struct PrefixDefinition: Codable, Equatable {
+    public let prefix: String
+    public let symbol: String
+    public let factor: Double
+
+    public init(prefix: String, symbol: String, factor: Double) {
+        self.prefix = prefix
+        self.symbol = symbol
+        self.factor = factor
     }
 }
 
@@ -40,6 +64,11 @@ public enum DefinitionLoaderError: Error, CustomStringConvertible {
 
 private struct UnitCategoriesFile: Decodable {
     let categories: [UnitCategory]
+}
+
+private struct PrefixesFile: Decodable {
+    let si: [PrefixDefinition]
+    let iec: [PrefixDefinition]
 }
 
 private struct OperatorEntry: Decodable {
@@ -75,8 +104,14 @@ public final class DefinitionLoader {
 
     // MARK: Loaded data
 
-    /// All unit categories with their unit definitions.
+    /// All unit categories with their unit definitions (including dynamically prefixed units).
     public let unitCategories: [UnitCategory]
+
+    /// SI metric prefixes loaded from prefixes.json.
+    public let siPrefixes: [PrefixDefinition]
+
+    /// IEC binary prefixes loaded from prefixes.json.
+    public let iecPrefixes: [PrefixDefinition]
 
     /// Map from natural-language words to operator IDs (e.g. "plus" → .add).
     public let operators: [String: Operator]
@@ -95,13 +130,20 @@ public final class DefinitionLoader {
     /// Case-insensitive map from any variant string to its (UnitDefinition, UnitCategory) pair.
     public let unitsByVariant: [String: (UnitDefinition, UnitCategory)]
 
-    /// Map from currency symbol to its CurrencyDefinition.
+    /// Case-sensitive map from exact unit symbols/variants to (UnitDefinition, UnitCategory),
+    /// enabling case-distinguished SI prefixes like `Mm` (megameter) vs `mm` (millimeter).
+    public let unitsByExactVariant: [String: (UnitDefinition, UnitCategory)]
+
+    /// Map from canonical unit id to its (UnitDefinition, UnitCategory) pair.
+    public let unitsById: [String: (UnitDefinition, UnitCategory)]
+
+    /// Map from currency symbol to its CurrencyDefinition (first definition wins).
     public let currencyBySymbol: [String: CurrencyDefinition]
 
     /// Map from currency code (uppercase) to its CurrencyDefinition.
     public let currencyByCode: [String: CurrencyDefinition]
 
-    /// Case-insensitive map from any currency variant string to its CurrencyDefinition.
+    /// Case-insensitive map from any currency variant string to its CurrencyDefinition (first definition wins).
     public let currencyByVariant: [String: CurrencyDefinition]
 
     // MARK: Init
@@ -115,43 +157,278 @@ public final class DefinitionLoader {
     /// Creates a DefinitionLoader by reading all JSON files from the given bundle.
     /// - Parameter bundle: The bundle that contains the Resources/definitions/ directory.
     public init(bundle: Bundle) throws {
-        let unitCategories = try DefinitionLoader.loadUnitCategories(bundle: bundle)
-        let operators      = try DefinitionLoader.loadOperators(bundle: bundle)
-        let functions      = try DefinitionLoader.loadFunctions(bundle: bundle)
-        let scales         = try DefinitionLoader.loadScales(bundle: bundle)
-        let currencies     = try DefinitionLoader.loadCurrencies(bundle: bundle)
+        let rawUnitCategories = try DefinitionLoader.loadUnitCategories(bundle: bundle)
+        let prefixesFile      = try DefinitionLoader.loadPrefixes(bundle: bundle)
+        let operators         = try DefinitionLoader.loadOperators(bundle: bundle)
+        let functions         = try DefinitionLoader.loadFunctions(bundle: bundle)
+        let scales            = try DefinitionLoader.loadScales(bundle: bundle)
+        let currencies        = try DefinitionLoader.loadCurrencies(bundle: bundle)
 
-        self.unitCategories = unitCategories
-        self.operators      = operators
-        self.functions      = functions
-        self.scales         = scales
-        self.currencies     = currencies
+        self.siPrefixes = prefixesFile.si
+        self.iecPrefixes = prefixesFile.iec
+        self.operators  = operators
+        self.functions  = functions
+        self.scales     = scales
+        self.currencies = currencies
 
-        // Build unitsByVariant cache (case-insensitive)
-        var byVariant: [String: (UnitDefinition, UnitCategory)] = [:]
-        for category in unitCategories {
-            for unit in category.units {
-                for variant in unit.variants {
-                    byVariant[variant.lowercased()] = (unit, category)
-                }
-            }
-        }
-        self.unitsByVariant = byVariant
-
-        // Build currency caches
+        // Build currency caches first (first definition wins for shared symbols/variants)
         var bySymbol: [String: CurrencyDefinition] = [:]
         var byCode: [String: CurrencyDefinition] = [:]
         var byCurrencyVariant: [String: CurrencyDefinition] = [:]
         for currency in currencies {
-            bySymbol[currency.symbol] = currency
-            byCode[currency.code.uppercased()] = currency
+            if bySymbol[currency.symbol] == nil {
+                bySymbol[currency.symbol] = currency
+            }
+            if byCode[currency.code.uppercased()] == nil {
+                byCode[currency.code.uppercased()] = currency
+            }
             for variant in currency.variants {
-                byCurrencyVariant[variant.lowercased()] = currency
+                let lower = variant.lowercased()
+                if byCurrencyVariant[lower] == nil {
+                    byCurrencyVariant[lower] = currency
+                }
             }
         }
         self.currencyBySymbol = bySymbol
         self.currencyByCode   = byCode
         self.currencyByVariant = byCurrencyVariant
+
+        // Build initial explicit unit caches (first definition wins so e.g. length.point keeps "pt")
+        var byVariant: [String: (UnitDefinition, UnitCategory)] = [:]
+        var byExactVariant: [String: (UnitDefinition, UnitCategory)] = [:]
+        var byId: [String: (UnitDefinition, UnitCategory)] = [:]
+        var explicitUnitIds = Set<String>()
+        var explicitLowerVariants = Set<String>()
+
+        for category in rawUnitCategories {
+            for unit in category.units {
+                explicitUnitIds.insert(unit.id)
+                if byId[unit.id] == nil {
+                    byId[unit.id] = (unit, category)
+                }
+                for variant in unit.variants {
+                    let lower = variant.lowercased()
+                    explicitLowerVariants.insert(lower)
+                    if byVariant[lower] == nil {
+                        byVariant[lower] = (unit, category)
+                    }
+                    if byExactVariant[variant] == nil {
+                        byExactVariant[variant] = (unit, category)
+                    }
+                }
+            }
+        }
+
+        // Protected words that dynamically prefixed units must never claim
+        var reservedLower = Set<String>([
+            "in", "to", "as", "of", "on", "off", "from", "times", "plus", "minus", "divide",
+            "m", "g", "l", "s", "b", "d", "h", "t", "k", "c", "f", "e", "pi",
+            "am", "pm", "and", "or", "is", "a", "at", "by", "per", "what", "between",
+            "random", "midpoint", "time", "sum", "total", "avg", "average", "grandtotal",
+            "prev", "today", "tomorrow", "yesterday", "now", "local", "utc", "gmt",
+            "pt", "px", "em", "rem", "pc"
+        ])
+        reservedLower.formUnion(explicitLowerVariants)
+        reservedLower.formUnion(byCurrencyVariant.keys)
+        reservedLower.formUnion(operators.keys.map { $0.lowercased() })
+        reservedLower.formUnion(functions.map { $0.lowercased() })
+        reservedLower.formUnion(scales.keys.map { $0.lowercased() })
+
+        // Derive prefixed units for prefixable base units
+        struct PrefixableSpec {
+            let categoryName: String
+            let baseId: String
+            let baseToBase: Double
+            let nameRoots: [String]
+            let symbolRoot: String
+            let prefixes: [PrefixDefinition]
+            /// Keep `time` category's explicit `.units` list unchanged for existing schema tests,
+            /// while still registering derived time units in `unitsByVariant` and `unitsById`.
+            let appendToCategoryUnits: Bool
+        }
+
+        let dataSIPrefixes = prefixesFile.si.filter { $0.factor >= 1e3 }
+        let specs: [PrefixableSpec] = [
+            PrefixableSpec(
+                categoryName: "length",
+                baseId: "meter",
+                baseToBase: 1.0,
+                nameRoots: ["meter", "meters", "metre", "metres"],
+                symbolRoot: "m",
+                prefixes: prefixesFile.si,
+                appendToCategoryUnits: true
+            ),
+            PrefixableSpec(
+                categoryName: "weight",
+                baseId: "gram",
+                baseToBase: 1.0,
+                nameRoots: ["gram", "grams", "gramme", "grammes"],
+                symbolRoot: "g",
+                prefixes: prefixesFile.si,
+                appendToCategoryUnits: true
+            ),
+            PrefixableSpec(
+                categoryName: "volume",
+                baseId: "litre",
+                baseToBase: 1.0,
+                nameRoots: ["litre", "litres", "liter", "liters"],
+                symbolRoot: "L",
+                prefixes: prefixesFile.si,
+                appendToCategoryUnits: true
+            ),
+            PrefixableSpec(
+                categoryName: "data",
+                baseId: "byte",
+                baseToBase: 1.0,
+                nameRoots: ["byte", "bytes"],
+                symbolRoot: "B",
+                prefixes: dataSIPrefixes + prefixesFile.iec,
+                appendToCategoryUnits: true
+            ),
+            PrefixableSpec(
+                categoryName: "data",
+                baseId: "bit",
+                baseToBase: 0.125,
+                nameRoots: ["bit", "bits"],
+                symbolRoot: "bit",
+                prefixes: dataSIPrefixes + prefixesFile.iec,
+                appendToCategoryUnits: true
+            ),
+            PrefixableSpec(
+                categoryName: "time",
+                baseId: "second",
+                baseToBase: 1.0,
+                nameRoots: ["second", "seconds"],
+                symbolRoot: "s",
+                prefixes: prefixesFile.si,
+                appendToCategoryUnits: false
+            ),
+        ]
+
+        var derivedByCategory: [String: [UnitDefinition]] = [:]
+        var exactSymbolsToRegister: [(String, UnitDefinition, String)] = []
+        var lowerVariantsTaken = reservedLower
+
+        for spec in specs {
+            guard let baseCategory = rawUnitCategories.first(where: { $0.category == spec.categoryName }) else {
+                continue
+            }
+            for prefixDef in spec.prefixes {
+                let derivedId = "\(prefixDef.prefix)\(spec.baseId)"
+                // Never override an explicit unit defined in units.json
+                if explicitUnitIds.contains(derivedId) || byId[derivedId] != nil {
+                    continue
+                }
+
+                let symbol = "\(prefixDef.symbol)\(spec.symbolRoot)"
+                var candidateVariants = spec.nameRoots.map { "\(prefixDef.prefix)\($0)" }
+                candidateVariants.append(symbol)
+                if prefixDef.symbol == "μ" {
+                    candidateVariants.append("u\(spec.symbolRoot)")
+                }
+
+                var safeVariants: [String] = []
+                var seenInUnit = Set<String>()
+                for variant in candidateVariants {
+                    let lower = variant.lowercased()
+                    guard !seenInUnit.contains(lower) else { continue }
+                    if !lowerVariantsTaken.contains(lower) {
+                        safeVariants.append(variant)
+                        seenInUnit.insert(lower)
+                        lowerVariantsTaken.insert(lower)
+                    }
+                }
+
+                guard !safeVariants.isEmpty else { continue }
+
+                let derivedUnit = UnitDefinition(
+                    id: derivedId,
+                    variants: safeVariants,
+                    format: symbol,
+                    toBase: spec.baseToBase * prefixDef.factor
+                )
+
+                if spec.appendToCategoryUnits {
+                    derivedByCategory[spec.categoryName, default: []].append(derivedUnit)
+                }
+
+                // Register case-sensitive exact symbol when lowercase collided (e.g. Mm vs mm, Mg vs mg, Ms vs ms)
+                if !safeVariants.contains(symbol) && byExactVariant[symbol] == nil && !reservedLower.contains(symbol) {
+                    exactSymbolsToRegister.append((symbol, derivedUnit, spec.categoryName))
+                }
+
+                // Register immediately for categories that do not mutate unitCategories (e.g. time)
+                if !spec.appendToCategoryUnits {
+                    byId[derivedUnit.id] = (derivedUnit, baseCategory)
+                    for variant in derivedUnit.variants {
+                        let lower = variant.lowercased()
+                        if byVariant[lower] == nil {
+                            byVariant[lower] = (derivedUnit, baseCategory)
+                        }
+                        if byExactVariant[variant] == nil {
+                            byExactVariant[variant] = (derivedUnit, baseCategory)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Rebuild final unitCategories with appended derived units
+        let finalCategories: [UnitCategory] = rawUnitCategories.map { category in
+            if let extras = derivedByCategory[category.category], !extras.isEmpty {
+                return UnitCategory(
+                    category: category.category,
+                    base: category.base,
+                    units: category.units + extras
+                )
+            }
+            return category
+        }
+        self.unitCategories = finalCategories
+
+        // Refresh category references in byId / byVariant / byExactVariant for updated categories
+        for category in finalCategories {
+            for unit in category.units {
+                byId[unit.id] = (unit, category)
+                for variant in unit.variants {
+                    let lower = variant.lowercased()
+                    if let existing = byVariant[lower] {
+                        if existing.0.id == unit.id && existing.1.category == category.category {
+                            byVariant[lower] = (unit, category)
+                        }
+                    } else {
+                        byVariant[lower] = (unit, category)
+                    }
+                    if let existingExact = byExactVariant[variant] {
+                        if existingExact.0.id == unit.id && existingExact.1.category == category.category {
+                            byExactVariant[variant] = (unit, category)
+                        }
+                    } else {
+                        byExactVariant[variant] = (unit, category)
+                    }
+                }
+            }
+        }
+
+        for (symbol, unit, catName) in exactSymbolsToRegister {
+            if let cat = finalCategories.first(where: { $0.category == catName }),
+               byExactVariant[symbol] == nil {
+                byExactVariant[symbol] = (unit, cat)
+            }
+        }
+
+        self.unitsByVariant = byVariant
+        self.unitsByExactVariant = byExactVariant
+        self.unitsById = byId
+    }
+
+    /// Resolves a unit variant string, preferring exact-case symbol match (for e.g. `Mm` vs `mm`)
+    /// before falling back to case-insensitive lookup.
+    public func lookupUnit(variant: String) -> (UnitDefinition, UnitCategory)? {
+        if let exact = unitsByExactVariant[variant] {
+            return exact
+        }
+        return unitsByVariant[variant.lowercased()]
     }
 
     // MARK: - Private Loaders
@@ -163,6 +440,15 @@ public final class DefinitionLoader {
             return file.categories
         } catch {
             throw DefinitionLoaderError.decodingFailed("units.json", error)
+        }
+    }
+
+    private static func loadPrefixes(bundle: Bundle) throws -> PrefixesFile {
+        let data = try loadData(named: "prefixes", bundle: bundle)
+        do {
+            return try JSONDecoder().decode(PrefixesFile.self, from: data)
+        } catch {
+            throw DefinitionLoaderError.decodingFailed("prefixes.json", error)
         }
     }
 

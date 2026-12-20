@@ -284,6 +284,17 @@ final class CalcTextView: NSTextView {
         return true
     }
 
+    // MARK: - Dual-Format Paste
+
+    override func paste(_ sender: Any?) {
+        if let gaussVal = NSPasteboard.general.string(forType: .gaussValue), !gaussVal.isEmpty {
+            clearGhost()
+            insertText(gaussVal, replacementRange: selectedRange())
+            return
+        }
+        super.paste(sender)
+    }
+
     // MARK: - Key Handling
 
     override func keyDown(with event: NSEvent) {
@@ -458,10 +469,18 @@ final class CalcTextView: NSTextView {
             return true
         }
 
-        // Cmd+N: new calculation
+        // Cmd+L: toggle notes search popover
         if event.modifierFlags.contains(.command),
-           event.charactersIgnoringModifiers == "n" {
-            wc?.clearDocument()
+           !event.modifierFlags.contains(.shift),
+           event.charactersIgnoringModifiers?.lowercased() == "l" {
+            wc?.toggleNotesPopover()
+            return true
+        }
+
+        // Cmd+N: create and switch to a new note
+        if event.modifierFlags.contains(.command),
+           event.charactersIgnoringModifiers?.lowercased() == "n" {
+            wc?.createNewNote()
             return true
         }
 

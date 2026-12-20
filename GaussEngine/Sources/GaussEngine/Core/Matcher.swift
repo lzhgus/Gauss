@@ -19,6 +19,12 @@ public struct Matcher {
 
     /// Parse a token array into an expression AST, or nil for empty / structural lines.
     public func match(_ tokens: [Token]) -> Expression? {
+        match(tokens, definedVariables: [])
+    }
+
+    /// Parse a token array into an expression AST, taking currently defined variable keys
+    /// (lowercased) into account for safe natural-language label tolerance.
+    public func match(_ tokens: [Token], definedVariables: Set<String>) -> Expression? {
         guard !tokens.isEmpty else { return nil }
 
         // Strip leading label token if present
@@ -39,7 +45,7 @@ public struct Matcher {
            case .identifier(let name) = working[0],
            case .assignment = working[1] {
             let rhsTokens = Array(working.dropFirst(2))
-            guard let rhs = match(rhsTokens) else { return nil }
+            guard let rhs = match(rhsTokens, definedVariables: definedVariables) else { return nil }
             return .assignment(name, rhs)
         }
 
@@ -48,8 +54,28 @@ public struct Matcher {
            case .identifier(let name) = working[0],
            case .compoundAssignment(let op) = working[1] {
             let rhsTokens = Array(working.dropFirst(2))
-            guard let rhs = match(rhsTokens) else { return nil }
+            guard let rhs = match(rhsTokens, definedVariables: definedVariables) else { return nil }
             return .compoundAssignment(name, op, rhs)
+        }
+
+        // 3.5. Strip inline "quoted" comments and harmless natural-language label words
+        working = stripInlineQuotedComments(working)
+        guard !working.isEmpty else { return nil }
+        working = stripHarmlessNaturalLanguageLabels(working, definedVariables: definedVariables)
+        guard !working.isEmpty else { return nil }
+
+        // 3.75. Time in timezone: "time in London" / "time to Tokyo"
+        if working.count == 3,
+           case .identifier(let head) = working[0], head.lowercased() == "time",
+           case .identifier(let targetZone) = working[2] {
+            switch working[1] {
+            case .keyword(.in), .keyword(.to), .keyword(.as):
+                if TimeZoneConverter.resolve(targetZone) != nil {
+                    return .timeInZone(targetZone)
+                }
+            default:
+                break
+            }
         }
 
         // 4. Reverse percentage patterns (before conversion/percentage to avoid conflicts)
@@ -80,9 +106,117 @@ public struct Matcher {
         // 9. General expression (arithmetic, literals, functions, etc.)
         var parser = ExpressionParser(tokens: working, definitions: definitions)
         let expr = parser.parseExpression(minPrecedence: 0)
-        // Make sure we consumed all tokens; if not, something is wrong,
-        // but we still return what we got.
         return expr
+    }
+
+    // MARK: - Natural Language Tolerance
+
+    /// Strips inline `"quoted"` comment tokens when they appear inside a numeric/arithmetic
+    /// expression (e.g. `100 "rent" + 50 "wifi"`), while preserving standalone strings and
+    /// string conversions (`"hello" in base64`, `"aGVsbG8=" in decoded`).
+    private func stripInlineQuotedComments(_ tokens: [Token]) -> [Token] {
+        let hasString = tokens.contains {
+            if case .string = $0 { return true }
+            return false
+        }
+        guard hasString else { return tokens }
+
+        // Preserve standalone string literal
+        if tokens.count == 1 { return tokens }
+
+        // Preserve string conversions: `"..." in/to/as <target>`
+        if tokens.count == 3, case .string = tokens[0], case .identifier = tokens[2] {
+            switch tokens[1] {
+            case .keyword(.in), .keyword(.to), .keyword(.as):
+                return tokens
+            default:
+                break
+            }
+        }
+
+        // Only treat `.string` tokens as inline comments when mixed with numeric/currency/operator tokens
+        let hasNumericOrOp = tokens.contains { tok in
+            switch tok {
+            case .number, .hexNumber, .binaryNumber, .octalNumber, .percentage, .currency, .op:
+                return true
+            case .keyword(.plus), .keyword(.minus), .keyword(.times), .keyword(.divide):
+                return true
+            default:
+                return false
+            }
+        }
+        guard hasNumericOrOp else { return tokens }
+
+        return tokens.filter {
+            if case .string = $0 { return false }
+            return true
+        }
+    }
+
+    /// Strips unknown label words placed directly before a currency/number inside an expression
+    /// that contains an arithmetic operator (e.g. `coffee $5 + cake $4` → `$5 + $4`), while
+    /// keeping standalone unknown variables (`foo`, `foo + 5`) untouched so they stay `.undefined`.
+    private func stripHarmlessNaturalLanguageLabels(_ tokens: [Token], definedVariables: Set<String>) -> [Token] {
+        let hasArithmeticOp = tokens.contains { tok in
+            switch tok {
+            case .op:
+                return true
+            case .keyword(.plus), .keyword(.minus), .keyword(.times), .keyword(.divide):
+                return true
+            default:
+                return false
+            }
+        }
+        guard hasArithmeticOp else { return tokens }
+
+        var result: [Token] = []
+        result.reserveCapacity(tokens.count)
+
+        for i in 0..<tokens.count {
+            if case .identifier(let name) = tokens[i],
+               i + 1 < tokens.count,
+               isImmediateValueToken(tokens[i + 1]),
+               isOperandStartPosition(tokens: tokens, index: i),
+               isHarmlessLabelIdentifier(name, definedVariables: definedVariables) {
+                continue
+            }
+            result.append(tokens[i])
+        }
+        return result
+    }
+
+    private func isImmediateValueToken(_ token: Token) -> Bool {
+        switch token {
+        case .currency, .number, .percentage:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func isOperandStartPosition(tokens: [Token], index i: Int) -> Bool {
+        if i == 0 { return true }
+        switch tokens[i - 1] {
+        case .op, .leftParen, .assignment, .compoundAssignment,
+             .keyword(.plus), .keyword(.minus), .keyword(.times), .keyword(.divide):
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func isHarmlessLabelIdentifier(_ name: String, definedVariables: Set<String>) -> Bool {
+        let lower = name.lowercased()
+        if definedVariables.contains(lower) { return false }
+        if definitions.functions.contains(lower) || definitions.functions.contains(name) { return false }
+        if definitions.lookupUnit(variant: name) != nil { return false }
+        if definitions.currencyByVariant[lower] != nil || definitions.currencyByCode[name.uppercased()] != nil { return false }
+        if SpecialToken(rawValue: lower) != nil { return false }
+        if lower == "pi" || lower == "e" { return false }
+        if monthNumber(for: lower) != nil { return false }
+        let reservedWords: Set<String> = ["between", "and", "what", "is", "random", "midpoint", "time"]
+        if reservedWords.contains(lower) { return false }
+        return true
     }
 
     // MARK: - Conversion Suffix
@@ -406,9 +540,12 @@ private func monthNumber(for name: String) -> Int? {
     _monthNumbers[name.lowercased()]
 }
 
-/// Creates a Date from a month and day, using the current year.
-private func makeDateFromMonthDay(month: Int, day: Int) -> Date? {
+/// Creates a Date from a month, day, and optional year (defaults to current year).
+private func makeDateFromMonthDay(month: Int, day: Int, year: Int? = nil) -> Date? {
     var components = Calendar.current.dateComponents([.year], from: Date())
+    if let year = year {
+        components.year = year
+    }
     components.month = month
     components.day = day
     components.hour = 0
@@ -665,14 +802,27 @@ private struct ExpressionParser {
 
     // MARK: - Number + Unit Combo
 
-    /// If the current token after consuming a number is a unit identifier,
+    /// If the current token after consuming a number is a unit identifier
+    /// (or the keyword `in` used as the inch unit, e.g., `1 in in px` / `5 in to cm`),
     /// combine them into a `.literal(.unit(...))`.
     private mutating func tryNumberUnit(_ value: Double) -> Expression? {
-        guard case .identifier(let name) = current else { return nil }
-        let lower = name.lowercased()
-        if let (unitDef, category) = definitions.unitsByVariant[lower] {
+        if case .identifier(let name) = current,
+           let (unitDef, category) = definitions.lookupUnit(variant: name) {
             advance() // consume the unit identifier
             return .literal(.unit(value, unitDef.id, category.category))
+        }
+        if case .keyword(.in) = current {
+            // Only treat `in` as inch when it is not acting as the conversion keyword before a target identifier
+            let nextIsTargetIdentifier: Bool
+            if case .identifier = peek(offset: 1) {
+                nextIsTargetIdentifier = true
+            } else {
+                nextIsTargetIdentifier = false
+            }
+            if !nextIsTargetIdentifier, let (unitDef, category) = definitions.lookupUnit(variant: "in") {
+                advance()
+                return .literal(.unit(value, unitDef.id, category.category))
+            }
         }
         return nil
     }
@@ -694,13 +844,18 @@ private struct ExpressionParser {
 
     // MARK: - Number + Month Name (Date Literal)
 
-    /// Matches "10 June" → Date literal.
+    /// Matches "10 June" or "10 June 2026" → Date literal.
     private mutating func tryNumberMonth(_ dayValue: Double) -> Expression? {
         guard dayValue >= 1, dayValue <= 31 else { return nil }
         guard case .identifier(let name) = current else { return nil }
         guard let month = monthNumber(for: name) else { return nil }
         advance() // consume month identifier
-        if let date = makeDateFromMonthDay(month: month, day: Int(dayValue)) {
+        var explicitYear: Int? = nil
+        if case .number(let yr) = current, yr == yr.rounded(), yr >= 1900, yr <= 2100 {
+            explicitYear = Int(yr)
+            advance()
+        }
+        if let date = makeDateFromMonthDay(month: month, day: Int(dayValue), year: explicitYear) {
             return .literal(.date(date))
         }
         return nil
@@ -712,12 +867,17 @@ private struct ExpressionParser {
     private mutating func parseIdentifier(_ name: String) -> Expression? {
         let lower = name.lowercased()
 
-        // Check if it's a month name followed by a day number: "March 19"
+        // Check if it's a month name followed by a day number: "March 19" or "Dec 25, 2026"
         if let month = monthNumber(for: lower) {
             if case .number(let day) = peek(offset: 1), day >= 1, day <= 31 {
                 advance() // consume month identifier
                 advance() // consume day number
-                if let date = makeDateFromMonthDay(month: month, day: Int(day)) {
+                var explicitYear: Int? = nil
+                if case .number(let yr) = current, yr == yr.rounded(), yr >= 1900, yr <= 2100 {
+                    explicitYear = Int(yr)
+                    advance()
+                }
+                if let date = makeDateFromMonthDay(month: month, day: Int(day), year: explicitYear) {
                     return .literal(.date(date))
                 }
             }
