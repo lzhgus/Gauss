@@ -41,14 +41,20 @@ final class ResultView: NSView {
 
     func update(with results: [GaussEngine.LineResult], textView: CalcTextView) {
         lineResults = results
-        // Resize first and re-layout, so the editor re-wraps before we read its line metrics.
+        // Resize first and re-layout only when width actually changes, so the editor re-wraps
+        // before we read its line metrics without triggering layout recursion.
         let available = superview?.bounds.width ?? 0
+        let newWidth: CGFloat
         if customWidth > 0 {
-            widthConstraint?.constant = Self.clampedCustomWidth(customWidth, available: available)
+            newWidth = Self.clampedCustomWidth(customWidth, available: available)
         } else {
-            widthConstraint?.constant = Self.width(for: results, available: available)
+            newWidth = Self.width(for: results, available: available)
         }
-        superview?.layoutSubtreeIfNeeded()
+        if widthConstraint?.constant != newWidth {
+            widthConstraint?.constant = newWidth
+            superview?.needsLayout = true
+            window?.layoutIfNeeded()
+        }
         lineMetrics = textView.lineMetrics()
         textContainerInset = textView.textContainerInset
         needsDisplay = true
