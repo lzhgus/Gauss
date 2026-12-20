@@ -9,23 +9,68 @@ struct NoteItem: Identifiable, Equatable {
     let url: URL
 }
 
-/// Manages multi-note persistence under `~/Library/Application Support/Gauss/notes/<uuid>.gauss`,
-/// with automatic one-time migration from legacy `current.gauss` and `history/*.gauss`.
+/// Lightweight `NSFilePresenter` watching the active notes directory for external edits
+/// (e.g. iCloud Drive, Dropbox, or Obsidian Vault sync).
+private final class NotesDirectoryFilePresenter: NSObject, NSFilePresenter {
+    let presentedItemURL: URL?
+    let presentedItemOperationQueue: OperationQueue
+    private let onDirectoryChange: (URL?) -> Void
+
+    init(directoryURL: URL, onDirectoryChange: @escaping (URL?) -> Void) {
+        self.presentedItemURL = directoryURL
+        let queue = OperationQueue()
+        queue.name = "com.gauss.notesFilePresenter"
+        queue.maxConcurrentOperationCount = 1
+        self.presentedItemOperationQueue = queue
+        self.onDirectoryChange = onDirectoryChange
+        super.init()
+    }
+
+    func presentedSubitemDidChange(at url: URL) {
+        guard url.pathExtension.lowercased() == "gauss" else { return }
+        onDirectoryChange(url)
+    }
+
+    func presentedItemDidChange() {
+        onDirectoryChange(nil)
+    }
+}
+
+/// Manages multi-note persistence under `~/Library/Application Support/Gauss/notes/<uuid>.gauss`
+/// (or a user-configured sync folder), with automatic one-time migration from legacy `current.gauss`
+/// and `history/*.gauss`, plus `NSFilePresenter` monitoring for external edits.
 final class DocumentController {
     private let appSupportDir: URL
-    private let notesDir: URL
+    private let defaultNotesDir: URL
+    private(set) var notesDir: URL
+    private(set) var customNotesFolderURL: URL?
     private let legacyCurrentFile: URL
     private let legacyHistoryDir: URL
-    private let activeNoteFile: URL
     private let migrationMarkerFile: URL
+
+    private var activeNoteFile: URL {
+        notesDir.appendingPathComponent(".active_note")
+    }
 
     private var saveTimer: Timer?
     private var pendingSave: (id: String, content: String)?
+    private var filePresenter: NotesDirectoryFilePresenter?
+    private var externalChangeDebounceWorkItem: DispatchWorkItem?
+    private var lastInternalWriteDate: Date = .distantPast
+    private var lastWrittenContentByID: [String: String] = [:]
+
+    /// Called on the main thread when an external process modifies a `.gauss` note in `notesDir`.
+    var onExternalChange: (() -> Void)?
+
+    /// Whether an `NSFilePresenter` is currently registered with `NSFileCoordinator`.
+    var isFilePresenterActive: Bool {
+        filePresenter != nil
+    }
 
     /// Identifier of the currently open note.
     private(set) var activeNoteID: String = ""
 
-    init(baseDirectory: URL? = nil) {
+    init(baseDirectory: URL? = nil, customNotesFolder: URL? = nil) {
         if let baseDirectory {
             appSupportDir = baseDirectory
         } else {
@@ -33,17 +78,121 @@ final class DocumentController {
             appSupportDir = appSupport.appendingPathComponent("Gauss")
         }
 
-        notesDir = appSupportDir.appendingPathComponent("notes")
+        defaultNotesDir = appSupportDir.appendingPathComponent("notes")
         legacyCurrentFile = appSupportDir.appendingPathComponent("current.gauss")
         legacyHistoryDir = appSupportDir.appendingPathComponent("history")
-        activeNoteFile = notesDir.appendingPathComponent(".active_note")
-        migrationMarkerFile = notesDir.appendingPathComponent(".migrated_v1")
+        migrationMarkerFile = defaultNotesDir.appendingPathComponent(".migrated_v1")
+
+        // Determine initial notes folder: explicit parameter, or Settings (for default production instance)
+        let resolvedCustom: URL?
+        if let customNotesFolder {
+            resolvedCustom = customNotesFolder
+        } else if baseDirectory == nil, let configuredPath = Settings.shared.customNotesFolder {
+            resolvedCustom = URL(fileURLWithPath: configuredPath, isDirectory: true)
+        } else {
+            resolvedCustom = nil
+        }
+
+        self.customNotesFolderURL = resolvedCustom
+        self.notesDir = resolvedCustom ?? defaultNotesDir
 
         try? FileManager.default.createDirectory(at: appSupportDir, withIntermediateDirectories: true)
-        try? FileManager.default.createDirectory(at: notesDir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: defaultNotesDir, withIntermediateDirectories: true)
+        if let resolvedCustom {
+            try? FileManager.default.createDirectory(at: resolvedCustom, withIntermediateDirectories: true)
+        }
 
-        migrateLegacyNotesIfNeeded()
+        if resolvedCustom == nil {
+            migrateLegacyNotesIfNeeded()
+        }
         restoreOrInitializeActiveNote()
+        startFilePresenter()
+    }
+
+    deinit {
+        saveTimer?.invalidate()
+        externalChangeDebounceWorkItem?.cancel()
+        stopFilePresenter()
+    }
+
+    // MARK: - Custom Sync Folder & NSFilePresenter
+
+    /// Switches the active notes storage directory to `url` (or resets to the default
+    /// Application Support directory when `url` is `nil`), re-registering `NSFilePresenter`.
+    func setCustomNotesFolder(_ url: URL?) {
+        flushPendingSave()
+        stopFilePresenter()
+
+        if let url {
+            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            customNotesFolderURL = url
+            notesDir = url
+        } else {
+            try? FileManager.default.createDirectory(at: defaultNotesDir, withIntermediateDirectories: true)
+            customNotesFolderURL = nil
+            notesDir = defaultNotesDir
+        }
+
+        lastWrittenContentByID.removeAll()
+        activeNoteID = ""
+        restoreOrInitializeActiveNote()
+        startFilePresenter()
+    }
+
+    /// Registers an `NSFilePresenter` for the current `notesDir`.
+    func startFilePresenter() {
+        stopFilePresenter()
+        let presenter = NotesDirectoryFilePresenter(directoryURL: notesDir) { [weak self] changedURL in
+            self?.handleFilePresenterNotification(at: changedURL)
+        }
+        NSFileCoordinator.addFilePresenter(presenter)
+        filePresenter = presenter
+    }
+
+    /// Unregisters the active `NSFilePresenter` to avoid retain cycles or coordinator leaks.
+    func stopFilePresenter() {
+        externalChangeDebounceWorkItem?.cancel()
+        externalChangeDebounceWorkItem = nil
+        if let presenter = filePresenter {
+            NSFileCoordinator.removeFilePresenter(presenter)
+            filePresenter = nil
+        }
+    }
+
+    private func handleFilePresenterNotification(at changedURL: URL?) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.externalChangeDebounceWorkItem?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                let activeURL = self.url(for: self.activeNoteID)
+                let diskContent = (try? String(contentsOf: activeURL, encoding: .utf8)) ?? ""
+                let recentlyWrote = Date().timeIntervalSince(self.lastInternalWriteDate) < 0.4
+                if recentlyWrote, self.lastWrittenContentByID[self.activeNoteID] == diskContent {
+                    return
+                }
+                if let changedURL,
+                   changedURL.standardizedFileURL == activeURL.standardizedFileURL,
+                   self.lastWrittenContentByID[self.activeNoteID] == diskContent {
+                    return
+                }
+                self.lastWrittenContentByID[self.activeNoteID] = diskContent
+                self.onExternalChange?()
+            }
+            self.externalChangeDebounceWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+        }
+    }
+
+    /// Returns the note ID if `fileURL` points directly to a `.gauss` note inside `notesDir`.
+    func noteIDIfManaged(fileURL: URL) -> String? {
+        let dirPath = notesDir.standardizedFileURL.path
+        let parentPath = fileURL.deletingLastPathComponent().standardizedFileURL.path
+        guard parentPath == dirPath, fileURL.pathExtension.lowercased() == "gauss" else {
+            return nil
+        }
+        let id = fileURL.deletingPathExtension().lastPathComponent
+        return id.isEmpty ? nil : id
     }
 
     // MARK: - Migration
@@ -171,6 +320,8 @@ final class DocumentController {
         flushPendingSave()
         let id = UUID().uuidString
         let fileURL = url(for: id)
+        lastInternalWriteDate = Date()
+        lastWrittenContentByID[id] = initialContent
         try? initialContent.write(to: fileURL, atomically: true, encoding: .utf8)
         activeNoteID = id
         persistActiveNoteID(id)
@@ -187,6 +338,8 @@ final class DocumentController {
     func save(content: String, for id: String) {
         guard !id.isEmpty else { return }
         let fileURL = url(for: id)
+        lastInternalWriteDate = Date()
+        lastWrittenContentByID[id] = content
         try? content.write(to: fileURL, atomically: true, encoding: .utf8)
     }
 

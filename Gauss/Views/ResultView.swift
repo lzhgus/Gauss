@@ -56,6 +56,22 @@ final class ResultView: NSView {
         announceResultsIfNeeded(results)
     }
 
+    /// Re-syncs line metrics from `textView` in response to push-based `CalculatorLayoutManager`
+    /// updates (e.g. window resize or soft wrap changes) without mutating layout constraints.
+    func syncLineMetrics(from textView: CalcTextView) {
+        let updatedMetrics = textView.lineMetrics()
+        let updatedInset = textView.textContainerInset
+        let metricsChanged = updatedMetrics.count != lineMetrics.count
+            || zip(updatedMetrics, lineMetrics).contains { lhs, rhs in
+                abs(lhs.y - rhs.y) > 0.5 || abs(lhs.height - rhs.height) > 0.5
+            }
+        if metricsChanged || updatedInset != textContainerInset {
+            lineMetrics = updatedMetrics
+            textContainerInset = updatedInset
+            needsDisplay = true
+        }
+    }
+
     static let minWidth: CGFloat = 48
     private static let maxWidth: CGFloat = 280
     private static let horizontalPadding: CGFloat = 16

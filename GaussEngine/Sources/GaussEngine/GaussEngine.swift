@@ -102,7 +102,20 @@ public final class GaussEngine {
     private let tokenizer: Tokenizer
     private let matcher: Matcher
     private let evaluator: Evaluator
-    public var formatter: ValueFormatter
+    private let formatterLock = NSLock()
+    private var _formatter: ValueFormatter
+    public var formatter: ValueFormatter {
+        get {
+            formatterLock.lock()
+            defer { formatterLock.unlock() }
+            return _formatter
+        }
+        set {
+            formatterLock.lock()
+            defer { formatterLock.unlock() }
+            _formatter = newValue
+        }
+    }
     public let context: Context
     public let currencyConverter: CurrencyConverter
     public let completionProvider: CompletionProvider
@@ -115,9 +128,32 @@ public final class GaussEngine {
         let cc = CurrencyConverter()
         self.currencyConverter = cc
         self.evaluator = Evaluator(definitions: defs, currencyConverter: cc)
-        self.formatter = ValueFormatter(definitions: defs)
+        self._formatter = ValueFormatter(definitions: defs)
         self.context = Context()
         self.completionProvider = CompletionProvider(definitions: defs)
+    }
+
+    /// Thread-safe, self-contained evaluation snapshot produced without mutating `self.context`.
+    public struct EvaluationSnapshot: Equatable {
+        public let results: [LineResult]
+        public let total: Value
+        public let formattedTotal: String
+        public let definedVariableNames: [String]
+        public let definedFunctionNames: [String]
+
+        public init(
+            results: [LineResult],
+            total: Value,
+            formattedTotal: String,
+            definedVariableNames: [String],
+            definedFunctionNames: [String]
+        ) {
+            self.results = results
+            self.total = total
+            self.formattedTotal = formattedTotal
+            self.definedVariableNames = definedVariableNames
+            self.definedFunctionNames = definedFunctionNames
+        }
     }
 
     public struct LineResult: Equatable {
@@ -156,6 +192,15 @@ public final class GaussEngine {
 
     /// Evaluate a single line of input
     public func evaluateLine(_ input: String, lineIndex: Int = 0) -> LineResult {
+        evaluateLine(input, lineIndex: lineIndex, context: context, formatter: formatter)
+    }
+
+    private func evaluateLine(
+        _ input: String,
+        lineIndex: Int,
+        context evalContext: Context,
+        formatter activeFormatter: ValueFormatter
+    ) -> LineResult {
         let rawSpanned = tokenizer.tokenizeWithSpans(input)
         let tokens = rawSpanned.map(\.token)
 
@@ -175,8 +220,8 @@ public final class GaussEngine {
         if let first = tokens.first {
             switch first {
             case .header(let text):
-                context.markSectionBoundary(at: lineIndex)
-                let spanned = classifySpannedTokens(rawSpanned)
+                evalContext.markSectionBoundary(at: lineIndex)
+                let spanned = classifySpannedTokens(rawSpanned, context: evalContext)
                 return LineResult(
                     value: .undefined,
                     formatted: "",
@@ -186,7 +231,7 @@ public final class GaussEngine {
                     parsableString: ""
                 )
             case .comment(let text):
-                let spanned = classifySpannedTokens(rawSpanned)
+                let spanned = classifySpannedTokens(rawSpanned, context: evalContext)
                 return LineResult(
                     value: .undefined,
                     formatted: "",
@@ -203,15 +248,15 @@ public final class GaussEngine {
                 } else {
                     rawExpr = ""
                 }
-                let value = evaluateExpression(exprTokens, rawExpression: rawExpr, lineIndex: lineIndex)
-                let spanned = classifySpannedTokens(rawSpanned)
+                let value = evaluateExpression(exprTokens, rawExpression: rawExpr, lineIndex: lineIndex, context: evalContext)
+                let spanned = classifySpannedTokens(rawSpanned, context: evalContext)
                 return LineResult(
                     value: value,
-                    formatted: formatter.format(value),
+                    formatted: activeFormatter.format(value),
                     tokens: tokens,
                     spannedTokens: spanned,
                     lineType: .label(text),
-                    parsableString: formatter.formatParsable(value)
+                    parsableString: activeFormatter.formatParsable(value)
                 )
             default:
                 break
@@ -219,51 +264,64 @@ public final class GaussEngine {
         }
 
         // Regular expression
-        let value = evaluateExpression(tokens, rawExpression: trimmed, lineIndex: lineIndex)
-        let spanned = classifySpannedTokens(rawSpanned)
+        let value = evaluateExpression(tokens, rawExpression: trimmed, lineIndex: lineIndex, context: evalContext)
+        let spanned = classifySpannedTokens(rawSpanned, context: evalContext)
         return LineResult(
             value: value,
-            formatted: formatter.format(value),
+            formatted: activeFormatter.format(value),
             tokens: tokens,
             spannedTokens: spanned,
             lineType: .expression,
-            parsableString: formatter.formatParsable(value)
+            parsableString: activeFormatter.formatParsable(value)
         )
     }
 
-    private func evaluateExpression(_ exprTokens: [Token], rawExpression: String, lineIndex: Int) -> Value {
-        context.currentLineIndex = lineIndex
+    private func evaluateExpression(
+        _ exprTokens: [Token],
+        rawExpression: String,
+        lineIndex: Int,
+        context evalContext: Context
+    ) -> Value {
+        evalContext.currentLineIndex = lineIndex
 
         // 1. Explicit clock-time timezone conversions (e.g. "8:30am EST in Beijing", "14:00 UTC to PST")
         if let tzFormatted = TimeZoneConverter.evaluateTimeConversion(rawExpression) {
             let value = Value.string(tzFormatted)
-            context.lineResults[lineIndex] = value
+            evalContext.lineResults[lineIndex] = value
             return value
         }
 
         // 2. Exact ISO date literal (e.g. "2026-10-01") before arithmetic turns it into 2026 - 10 - 1
         if let isoDate = SafeDateDetector.shared.parseISODate(rawExpression) {
             let value = Value.date(isoDate)
-            context.lineResults[lineIndex] = value
+            evalContext.lineResults[lineIndex] = value
             return value
         }
 
         // 3. Standard AST matching and evaluation
-        if let expr = matcher.match(exprTokens, definedVariables: context.definedVariableKeys) {
-            let value = evaluator.evaluate(expr, context: context)
+        if let expr = matcher.match(
+            exprTokens,
+            definedVariables: evalContext.definedVariableKeys,
+            definedFunctions: evalContext.definedFunctionKeys
+        ) {
+            let value = evaluator.evaluate(expr, context: evalContext)
             if isPureAggregateExpression(expr) {
-                context.aggregateLines.insert(lineIndex)
+                evalContext.aggregateLines.insert(lineIndex)
             }
             if value != .undefined {
-                context.lineResults[lineIndex] = value
+                evalContext.lineResults[lineIndex] = value
                 return value
+            }
+            // Function definitions intentionally return .undefined and should not fall back to date detection
+            if case .functionDefinition = expr {
+                return .undefined
             }
         }
 
         // 4. Safe NSDataDetector natural date fallback (e.g. "next friday")
         if let detectedDate = SafeDateDetector.shared.detectNaturalDate(rawExpression) {
             let value = Value.date(detectedDate)
-            context.lineResults[lineIndex] = value
+            evalContext.lineResults[lineIndex] = value
             return value
         }
 
@@ -284,13 +342,48 @@ public final class GaussEngine {
 
     // MARK: - Semantic Token Classification
 
-    private func classifySpannedTokens(_ raw: [(token: Token, range: NSRange)]) -> [SpannedToken] {
+    private func classifySpannedTokens(
+        _ raw: [(token: Token, range: NSRange)],
+        context evalContext: Context
+    ) -> [SpannedToken] {
         guard !raw.isEmpty else { return [] }
 
         let exprStartIndex: Int = {
             if case .label = raw[0].token { return 1 }
             return 0
         }()
+
+        // Detect inline function definition header: `fnName(p1, p2) = ...`
+        var fnDefParamIndices = Set<Int>()
+        var fnDefNameIndex: Int? = nil
+        var fnDefAssignIndex: Int? = nil
+        if raw.count >= exprStartIndex + 5,
+           case .identifier = raw[exprStartIndex].token,
+           case .leftParen = raw[exprStartIndex + 1].token {
+            var cursor = exprStartIndex + 2
+            var candidateParams: [Int] = []
+            var closedAt: Int? = nil
+            while cursor < raw.count {
+                switch raw[cursor].token {
+                case .identifier:
+                    candidateParams.append(cursor)
+                    cursor += 1
+                case .rightParen:
+                    closedAt = cursor
+                    cursor = raw.count
+                default:
+                    cursor = raw.count
+                }
+            }
+            if let rParen = closedAt,
+               !candidateParams.isEmpty,
+               rParen + 1 < raw.count,
+               case .assignment = raw[rParen + 1].token {
+                fnDefNameIndex = exprStartIndex
+                fnDefParamIndices = Set(candidateParams)
+                fnDefAssignIndex = rParen + 1
+            }
+        }
 
         // Determine whether `.string` tokens on this line act as inline comments
         let exprSlice = raw[exprStartIndex...]
@@ -355,7 +448,7 @@ public final class GaussEngine {
             case .op:
                 kind = .operator
             case .assignment, .compoundAssignment:
-                kind = .operator
+                kind = (i == fnDefAssignIndex) ? .assignment : .operator
             case .leftParen, .rightParen:
                 kind = .parenthesis
             case .keyword(let kw):
@@ -371,14 +464,21 @@ public final class GaussEngine {
             case .hexColor, .rgbColor:
                 kind = .color
             case .identifier(let name):
-                kind = classifyIdentifier(
-                    name,
-                    isExprStart: i == exprStartIndex,
-                    prevToken: prevToken,
-                    nextToken: nextToken,
-                    conversionKeywords: conversionKeywords,
-                    helperKeywords: helperKeywords
-                )
+                if i == fnDefNameIndex {
+                    kind = .function
+                } else if fnDefParamIndices.contains(i) {
+                    kind = .assignment
+                } else {
+                    kind = classifyIdentifier(
+                        name,
+                        isExprStart: i == exprStartIndex,
+                        prevToken: prevToken,
+                        nextToken: nextToken,
+                        conversionKeywords: conversionKeywords,
+                        helperKeywords: helperKeywords,
+                        context: evalContext
+                    )
+                }
             }
 
             result.append(SpannedToken(token: token, range: range, kind: kind))
@@ -393,7 +493,8 @@ public final class GaussEngine {
         prevToken: Token?,
         nextToken: Token?,
         conversionKeywords: Set<String>,
-        helperKeywords: Set<String>
+        helperKeywords: Set<String>,
+        context evalContext: Context
     ) -> TokenSemanticKind {
         let lower = name.lowercased()
 
@@ -403,9 +504,11 @@ public final class GaussEngine {
             if case .compoundAssignment = nextToken { return .assignment }
         }
 
-        // Function call (e.g. `sqrt(...)`)
+        // Function call (built-in or user-defined, e.g. `sqrt(...)`, `tax(...)`)
         if case .leftParen = nextToken,
-           definitions.functions.contains(lower) || definitions.functions.contains(name) {
+           definitions.functions.contains(lower)
+            || definitions.functions.contains(name)
+            || evalContext.getFunction(name) != nil {
             return .function
         }
 
@@ -436,17 +539,15 @@ public final class GaussEngine {
             }
         }
 
-        // Special keywords (`sum`, `total`, `grandtotal`, `avg`, `prev`, `now`, `today`, ...)
-        if SpecialToken(rawValue: lower) != nil || helperKeywords.contains(lower) {
-            // If user explicitly defined a variable with the same name and it's not a special token,
-            // fall through to variable; special tokens always highlight as keyword.
-            if SpecialToken(rawValue: lower) != nil || context.getVariable(name) == nil {
+        // Special keywords (`sum`, `total`, `grandtotal`, `avg`, `prev`, `now`, `today`, Chinese aliases...)
+        if SpecialToken.from(identifier: name) != nil || helperKeywords.contains(lower) {
+            if SpecialToken.from(identifier: name) != nil || evalContext.getVariable(name) == nil {
                 return .keyword
             }
         }
 
         // Defined variable in context
-        if context.getVariable(name) != nil {
+        if evalContext.getVariable(name) != nil {
             return .variable
         }
 
@@ -458,7 +559,9 @@ public final class GaussEngine {
         if definitions.lookupUnit(variant: name) != nil {
             return .unit
         }
-        if definitions.functions.contains(lower) || definitions.functions.contains(name) {
+        if definitions.functions.contains(lower)
+            || definitions.functions.contains(name)
+            || evalContext.getFunction(name) != nil {
             return .function
         }
         if TimeZoneConverter.resolve(name) != nil {
@@ -468,13 +571,34 @@ public final class GaussEngine {
         return .variable
     }
 
-    /// Evaluate a multi-line document
+    /// Evaluate a multi-line document using the engine's stateful `context`.
     public func evaluateDocument(_ input: String) -> [LineResult] {
         context.reset()
+        let activeFormatter = formatter
         let lines = input.components(separatedBy: "\n")
         return lines.enumerated().map { index, line in
-            evaluateLine(line, lineIndex: index)
+            evaluateLine(line, lineIndex: index, context: context, formatter: activeFormatter)
         }
+    }
+
+    /// Thread-safe, isolated snapshot evaluation of a multi-line document.
+    /// Uses a fresh `Context` per call while sharing read-only `definitions` and the
+    /// lock-protected `currencyConverter`, safe for concurrent background execution.
+    public func evaluateSnapshot(_ input: String, formatter customFormatter: ValueFormatter? = nil) -> EvaluationSnapshot {
+        let localContext = Context()
+        let activeFormatter = customFormatter ?? formatter
+        let lines = input.components(separatedBy: "\n")
+        let results = lines.enumerated().map { index, line in
+            evaluateLine(line, lineIndex: index, context: localContext, formatter: activeFormatter)
+        }
+        let total = localContext.total { evaluator.amount(of: $0, in: $1, context: localContext) }
+        return EvaluationSnapshot(
+            results: results,
+            total: total,
+            formattedTotal: activeFormatter.format(total),
+            definedVariableNames: localContext.definedVariableNames,
+            definedFunctionNames: localContext.definedFunctionNames
+        )
     }
 
     /// Re-evaluate all lines (call after variable changes)
@@ -492,5 +616,10 @@ public final class GaussEngine {
     /// Names of all variables defined during the most recent document evaluation.
     public var definedVariableNames: [String] {
         context.definedVariableNames
+    }
+
+    /// Names of all inline functions defined during the most recent document evaluation.
+    public var definedFunctionNames: [String] {
+        context.definedFunctionNames
     }
 }

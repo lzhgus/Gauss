@@ -19,6 +19,13 @@ final class CalculatorWindowController: NSWindowController {
     let documentController: DocumentController
     private var isEvaluating = false
     private var liveTimeTimer: Timer?
+    private var appliedCustomNotesFolder: String?
+
+    // MARK: - Background Large-Document Evaluation
+    static let asyncEvaluationLineThreshold = 80
+    private let evaluationQueue = DispatchQueue(label: "com.gauss.evaluation", qos: .userInitiated)
+    private var evaluationGeneration: Int = 0
+    private var asyncDebounceWorkItem: DispatchWorkItem?
 
     // MARK: - Position Persistence Keys
     private static let frameKey = "GaussWindowFrame"
@@ -26,6 +33,7 @@ final class CalculatorWindowController: NSWindowController {
     init(engine: GaussEngine, documentController: DocumentController = DocumentController()) {
         self.engine = engine
         self.documentController = documentController
+        self.appliedCustomNotesFolder = Settings.shared.customNotesFolder
 
         // Create the window
         let contentRect = CalculatorWindowController.restoredFrame()
@@ -53,6 +61,9 @@ final class CalculatorWindowController: NSWindowController {
         window.delegate = self
         setupContentView()
         setupTitlebarAccessory()
+        documentController.onExternalChange = { [weak self] in
+            self?.reloadActiveNoteFromDisk()
+        }
         loadSavedDocument()
         startLiveTimeTimer()
 
@@ -66,6 +77,7 @@ final class CalculatorWindowController: NSWindowController {
     }
 
     deinit {
+        asyncDebounceWorkItem?.cancel()
         liveTimeTimer?.invalidate()
         NotificationCenter.default.removeObserver(self)
     }
@@ -204,6 +216,10 @@ final class CalculatorWindowController: NSWindowController {
         calcTextView.completionProvider = engine.completionProvider
         calcTextView.onTextChanged = { [weak self] text in
             self?.handleTextChanged(text)
+        }
+        calcTextView.calculatorLayoutManager?.onLayoutDidUpdate = { [weak self] in
+            guard let self, !self.isEvaluating else { return }
+            self.resultView.syncLineMetrics(from: self.calcTextView)
         }
 
         // Scroll view for the text view
@@ -426,10 +442,71 @@ final class CalculatorWindowController: NSWindowController {
         engine.context.reset()
         calcTextView.string = ""
         calcTextView.documentVariables = []
+        calcTextView.documentFunctions = []
         lineResults = []
         resultView.update(with: [], textView: calcTextView)
         totalBar.update(totalText: "")
         window?.makeFirstResponder(calcTextView)
+    }
+
+    /// Appends an expression onto a fresh line in the active note and evaluates it immediately.
+    func appendExpression(_ expression: String) {
+        let trimmed = expression.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let existing = calcTextView.string
+        let updated: String
+        if existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            updated = trimmed
+        } else if existing.hasSuffix("\n") {
+            updated = existing + trimmed
+        } else {
+            updated = existing + "\n" + trimmed
+        }
+        calcTextView.string = updated
+        let end = NSRange(location: (updated as NSString).length, length: 0)
+        calcTextView.setSelectedRange(end)
+        calcTextView.scrollRangeToVisible(end)
+        evaluateAndRefresh(updated, save: true)
+    }
+
+    /// Creates a new note initialized with `content` and evaluates it immediately.
+    func openNoteWithContent(_ content: String) {
+        documentController.flushPendingSave()
+        _ = documentController.createNote(initialContent: content)
+        calcTextView.string = content
+        let end = NSRange(location: (content as NSString).length, length: 0)
+        calcTextView.setSelectedRange(end)
+        evaluateAndRefresh(content, save: false)
+        window?.makeFirstResponder(calcTextView)
+    }
+
+    /// Opens an external or managed `.gauss` file URL in Gauss.
+    /// If the file is already inside the active notes directory, selects it directly;
+    /// otherwise creates a new note populated with the file's contents.
+    @discardableResult
+    func openGaussFile(at url: URL) -> Bool {
+        if let managedID = documentController.noteIDIfManaged(fileURL: url) {
+            selectNote(id: managedID)
+            return true
+        }
+        guard let content = try? String(contentsOf: url, encoding: .utf8) else {
+            return false
+        }
+        openNoteWithContent(content)
+        return true
+    }
+
+    /// Smoothly reloads the currently active note when modified externally (e.g. via cloud sync).
+    func reloadActiveNoteFromDisk() {
+        guard let textView = calcTextView else { return }
+        let diskContent = documentController.loadCurrent()
+        guard diskContent != textView.string else { return }
+        let previousSelection = textView.selectedRange()
+        textView.string = diskContent
+        let maxLen = (diskContent as NSString).length
+        let clampedLoc = min(previousSelection.location, maxLen)
+        textView.setSelectedRange(NSRange(location: clampedLoc, length: 0))
+        evaluateAndRefresh(diskContent, save: false)
     }
 
     func selectNote(id: String) {
@@ -487,11 +564,50 @@ final class CalculatorWindowController: NSWindowController {
     // MARK: - Text Changed Handler
 
     private func handleTextChanged(_ text: String) {
-        evaluateAndRefresh(text, save: true)
+        let lineCount = text.reduce(1) { $1 == "\n" ? $0 + 1 : $0 }
+        if lineCount > Self.asyncEvaluationLineThreshold {
+            evaluateLargeDocumentAsync(text, save: true)
+        } else {
+            evaluateAndRefresh(text, save: true)
+        }
+    }
+
+    private func evaluateLargeDocumentAsync(_ text: String, save: Bool) {
+        guard !isEvaluating else { return }
+        if save {
+            documentController.scheduleSave(content: text)
+        }
+        evaluationGeneration += 1
+        let generation = evaluationGeneration
+        let snapshotFormatter = engine.formatter
+
+        asyncDebounceWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let snapshot = self.engine.evaluateSnapshot(text, formatter: snapshotFormatter)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.evaluationGeneration == generation else { return }
+                self.isEvaluating = true
+                defer { self.isEvaluating = false }
+
+                self.lineResults = snapshot.results
+                self.calcTextView.documentVariables = snapshot.definedVariableNames
+                self.calcTextView.documentFunctions = snapshot.definedFunctionNames
+                self.resultView.update(with: snapshot.results, textView: self.calcTextView)
+                self.totalBar.update(totalText: snapshot.formattedTotal)
+                if let storage = self.calcTextView.textStorage {
+                    self.syntaxHighlighter.apply(to: storage, results: snapshot.results)
+                }
+            }
+        }
+        asyncDebounceWorkItem = workItem
+        evaluationQueue.asyncAfter(deadline: .now() + 0.06, execute: workItem)
     }
 
     private func evaluateAndRefresh(_ text: String, save: Bool) {
         guard !isEvaluating else { return } // prevent reentrancy from syntax highlighting
+        asyncDebounceWorkItem?.cancel()
+        evaluationGeneration += 1
         isEvaluating = true
         defer { isEvaluating = false }
 
@@ -500,6 +616,7 @@ final class CalculatorWindowController: NSWindowController {
         }
         lineResults = engine.evaluateDocument(text)
         calcTextView.documentVariables = engine.definedVariableNames
+        calcTextView.documentFunctions = engine.definedFunctionNames
         resultView.update(with: lineResults, textView: calcTextView)
         totalBar.update(totalText: engine.formatter.format(engine.documentTotal()))
         syntaxHighlighter.apply(to: calcTextView.textStorage!, results: lineResults)
@@ -529,6 +646,15 @@ final class CalculatorWindowController: NSWindowController {
         totalBar.isHidden = !Settings.shared.showTotalBar
         resultView.customWidth = Settings.shared.resultPaneWidth
 
+        let configuredFolder = Settings.shared.customNotesFolder
+        if configuredFolder != appliedCustomNotesFolder {
+            appliedCustomNotesFolder = configuredFolder
+            let folderURL = configuredFolder.map { URL(fileURLWithPath: $0, isDirectory: true) }
+            documentController.setCustomNotesFolder(folderURL)
+            let loaded = documentController.loadCurrent()
+            calcTextView.string = loaded
+        }
+
         updateFont()
         reevaluateCurrentDocument()
     }
@@ -554,6 +680,7 @@ final class CalculatorWindowController: NSWindowController {
         engine.context.reset()
         calcTextView.string = ""
         calcTextView.documentVariables = []
+        calcTextView.documentFunctions = []
         lineResults = []
         resultView.update(with: [], textView: calcTextView)
         totalBar.update(totalText: "")

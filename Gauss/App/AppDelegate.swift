@@ -8,6 +8,13 @@ extension KeyboardShortcuts.Name {
 }
 
 
+/// Parsed actions dispatched from `gauss://` URLs and `.gauss` files.
+enum GaussURLAction: Equatable {
+    case evaluate(String)
+    case openText(String)
+    case openFile(URL)
+}
+
 class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var menuBarController: MenuBarController!
@@ -15,6 +22,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var currencyUpdater: CurrencyUpdater!
     private var preferencesWindow: PreferencesWindowController?
     private var updaterController: SPUStandardUpdaterController!
+    private var pendingURLs: [URL] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         debugLog("applicationDidFinishLaunching START")
@@ -121,6 +129,90 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if Settings.shared.showWindowAtLaunch {
             calculatorWindow.showWindow(nil)
         }
+
+        // Replay any URLs or .gauss files received during cold launch
+        if !pendingURLs.isEmpty {
+            let queued = pendingURLs
+            pendingURLs.removeAll()
+            for url in queued {
+                handleIncomingURL(url)
+            }
+        }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard calculatorWindow != nil else {
+            pendingURLs.append(contentsOf: urls)
+            return
+        }
+        for url in urls {
+            handleIncomingURL(url)
+        }
+    }
+
+    /// Parses a `gauss://` URL or `file://.../*.gauss` URL into a structured action.
+    static func parseIncomingURL(_ url: URL) -> GaussURLAction? {
+        if url.isFileURL {
+            guard url.pathExtension.lowercased() == "gauss" else { return nil }
+            return .openFile(url)
+        }
+
+        guard url.scheme?.lowercased() == "gauss",
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+
+        let host = (components.host ?? "").lowercased()
+        let queryItems = components.queryItems ?? []
+        func queryValue(_ names: [String]) -> String? {
+            for name in names {
+                if let val = queryItems.first(where: { $0.name.lowercased() == name })?.value,
+                   !val.isEmpty {
+                    return val
+                }
+            }
+            return nil
+        }
+
+        switch host {
+        case "eval", "evaluate", "calc":
+            guard let expr = queryValue(["q", "expr", "text"]) else { return nil }
+            return .evaluate(expr)
+        case "open", "new":
+            let text = queryValue(["text", "q"]) ?? ""
+            return .openText(text)
+        default:
+            return nil
+        }
+    }
+
+    /// Applies a parsed `gauss://` or `.gauss` URL to the given window controller.
+    @discardableResult
+    static func applyIncomingURL(
+        _ url: URL,
+        to windowController: CalculatorWindowController
+    ) -> Bool {
+        guard let action = parseIncomingURL(url) else { return false }
+        switch action {
+        case .evaluate(let expr):
+            windowController.appendExpression(expr)
+            return true
+        case .openText(let text):
+            windowController.openNoteWithContent(text)
+            return true
+        case .openFile(let fileURL):
+            return windowController.openGaussFile(at: fileURL)
+        }
+    }
+
+    @discardableResult
+    func handleIncomingURL(_ url: URL, activate: Bool = true) -> Bool {
+        guard let windowController = calculatorWindow else { return false }
+        let handled = Self.applyIncomingURL(url, to: windowController)
+        if handled && activate {
+            showCalculator()
+        }
+        return handled
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

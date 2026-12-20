@@ -1,6 +1,52 @@
 import Cocoa
 import GaussEngine
 
+/// Push-based `NSLayoutManager` subclass that throttles layout-change callbacks
+/// (soft wraps, window resizes, font updates) so `ResultView` stays pixel-aligned
+/// with every logical line without polling.
+final class CalculatorLayoutManager: NSLayoutManager {
+    /// Throttled callback fired on the main queue after layout geometry changes.
+    var onLayoutDidUpdate: (() -> Void)?
+
+    private var layoutUpdateScheduled = false
+
+    override func processEditing(
+        for textStorage: NSTextStorage,
+        edited editMask: NSTextStorageEditActions,
+        range newCharRange: NSRange,
+        changeInLength delta: Int,
+        invalidatedRange invalidatedCharRange: NSRange
+    ) {
+        super.processEditing(
+            for: textStorage,
+            edited: editMask,
+            range: newCharRange,
+            changeInLength: delta,
+            invalidatedRange: invalidatedCharRange
+        )
+        scheduleLayoutUpdateNotification()
+    }
+
+    override func setLineFragmentRect(
+        _ fragmentRect: NSRect,
+        forGlyphRange glyphRange: NSRange,
+        usedRect: NSRect
+    ) {
+        super.setLineFragmentRect(fragmentRect, forGlyphRange: glyphRange, usedRect: usedRect)
+        scheduleLayoutUpdateNotification()
+    }
+
+    private func scheduleLayoutUpdateNotification() {
+        guard onLayoutDidUpdate != nil, !layoutUpdateScheduled else { return }
+        layoutUpdateScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.layoutUpdateScheduled = false
+            self.onLayoutDidUpdate?()
+        }
+    }
+}
+
 /// Custom text view for the calculator input area.
 /// Monospace font, transparent background, notifies delegate on text changes.
 /// Features inline ghost-text completion (like zsh-autosuggestions).
@@ -14,6 +60,12 @@ final class CalcTextView: NSTextView {
 
     /// Variable names currently defined in the active document for ghost completion.
     var documentVariables: [String] = []
+
+    /// Inline function names currently defined in the active document for ghost completion.
+    var documentFunctions: [String] = []
+
+    /// Push-based layout manager mounted on this text view.
+    private(set) var calculatorLayoutManager: CalculatorLayoutManager?
 
     // MARK: - Ghost Completion State
 
@@ -67,6 +119,15 @@ final class CalcTextView: NSTextView {
             width: 0,
             height: CGFloat.greatestFiniteMagnitude
         )
+
+        // Mount push-based CalculatorLayoutManager for reactive line alignment
+        if let existing = layoutManager as? CalculatorLayoutManager {
+            calculatorLayoutManager = existing
+        } else if let container = textContainer {
+            let customLM = CalculatorLayoutManager()
+            container.replaceLayoutManager(customLM)
+            calculatorLayoutManager = customLM
+        }
 
         // Accessibility
         setAccessibilityLabel("Calculator Input")
@@ -122,8 +183,13 @@ final class CalcTextView: NSTextView {
         let partial = text.substring(with: partialRange)
         guard partial.count >= 2 else { return }
 
-        // Get the best completion (prioritizing variables defined in the current document)
-        let suggestions = provider.completions(for: partial, variables: documentVariables, limit: 1)
+        // Get the best completion (prioritizing variables & functions defined in the current document)
+        let suggestions = provider.completions(
+            for: partial,
+            variables: documentVariables,
+            functions: documentFunctions,
+            limit: 1
+        )
         guard let best = suggestions.first else { return }
 
         // The ghost shows only the remaining characters

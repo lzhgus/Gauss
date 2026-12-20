@@ -152,6 +152,27 @@ public struct TimeZoneConverter {
         "lagos": "Africa/Lagos",
         "nairobi": "Africa/Nairobi",
         "casablanca": "Africa/Casablanca",
+
+        // Chinese city aliases
+        "北京": "Asia/Shanghai",
+        "上海": "Asia/Shanghai",
+        "香港": "Asia/Hong_Kong",
+        "台北": "Asia/Taipei",
+        "东京": "Asia/Tokyo",
+        "首尔": "Asia/Seoul",
+        "新加坡": "Asia/Singapore",
+        "悉尼": "Australia/Sydney",
+        "伦敦": "Europe/London",
+        "巴黎": "Europe/Paris",
+        "柏林": "Europe/Berlin",
+        "莫斯科": "Europe/Moscow",
+        "迪拜": "Asia/Dubai",
+        "纽约": "America/New_York",
+        "洛杉矶": "America/Los_Angeles",
+        "旧金山": "America/Los_Angeles",
+        "芝加哥": "America/Chicago",
+        "西雅图": "America/Los_Angeles",
+        "多伦多": "America/Toronto",
     ]
 
     /// Fixed-offset abbreviations (seconds from GMT) for deterministic conversions year-round.
@@ -220,14 +241,15 @@ public struct TimeZoneConverter {
     /// - `8:30am EST in Beijing`
     /// - `14:00 UTC to PST`
     /// - `11 am PST to local`
+    /// - `8:30am EST 换成 北京`
     private static let timeConversionRegex: NSRegularExpression = {
-        let pattern = #"^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s+([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9 _/+-]*?)\s+(?:in|to|as)\s+([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9 _/+-]*)$"#
+        let pattern = #"^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s+([\p{L}][\p{L}0-9 _/+-]*?)\s+(?:in|to|as|换成|转成|转|等于多少)\s+([\p{L}][\p{L}0-9 _/+-]*)$"#
         return try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
     }()
 
-    /// Regex for `time in <zone>` / `now in <zone>` (case-insensitive) used for live refresh detection.
+    /// Regex for `time in <zone>` / `now in <zone>` / `现在` (case-insensitive) used for live refresh detection.
     private static let liveTimeRegex: NSRegularExpression = {
-        let pattern = #"(?i)\b(now|time\s+(?:in|to|as))\b"#
+        let pattern = #"(?i)(?:\b(?:now|time\s+(?:in|to|as))\b|现在)"#
         return try! NSRegularExpression(pattern: pattern, options: [])
     }()
 
@@ -238,18 +260,18 @@ public struct TimeZoneConverter {
     /// True if `phrase` matches a known multi-word or single-word city/region in the offline table.
     public static func isKnownLocation(_ phrase: String) -> Bool {
         let lower = phrase.trimmingCharacters(in: .whitespaces).lowercased()
-        if lower == "local" || lower == "here" { return true }
+        if lower == "local" || lower == "here" || lower == "本地" { return true }
         return cityToIANA[lower] != nil
     }
 
-    /// Resolve a city name, timezone abbreviation, IANA identifier, or `"local"`.
+    /// Resolve a city name, timezone abbreviation, IANA identifier, or `"local"` / `"本地"`.
     public static func resolve(_ query: String, at date: Date = Date()) -> ResolvedTimeZone? {
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return nil }
         let lower = trimmed.lowercased()
         let upper = trimmed.uppercased()
 
-        if lower == "local" || lower == "here" {
+        if lower == "local" || lower == "here" || lower == "本地" {
             let tz = TimeZone.current
             let label = tz.abbreviation(for: date) ?? "Local"
             return ResolvedTimeZone(timeZone: tz, label: label)

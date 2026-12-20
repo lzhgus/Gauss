@@ -6,11 +6,16 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "GaussEngine", targets: ["GaussEngine"]),
+        .executable(name: "gauss", targets: ["GaussCLI"]),
     ],
     targets: [
         .target(
             name: "GaussEngine",
             resources: [.process("Resources")]
+        ),
+        .executableTarget(
+            name: "GaussCLI",
+            dependencies: ["GaussEngine"]
         ),
         .testTarget(
             name: "GaussEngineTests",

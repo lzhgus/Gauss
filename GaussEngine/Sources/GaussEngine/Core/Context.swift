@@ -1,12 +1,31 @@
 import Foundation
 
-/// Stores variables, line results, section boundaries, and provides aggregate values
-/// (prev, sum, avg, grandtotal) for the evaluator to reference during expression evaluation.
+/// A user-defined inline function stored in the evaluation context.
+public struct UserFunction: Equatable {
+    public let name: String
+    public let parameters: [String]
+    public let body: Expression
+
+    public init(name: String, parameters: [String], body: Expression) {
+        self.name = name
+        self.parameters = parameters
+        self.body = body
+    }
+}
+
+/// Stores variables, user-defined functions, local call scopes, line results, section boundaries,
+/// and provides aggregate values (prev, sum, avg, grandtotal) for the evaluator to reference.
 public final class Context {
     /// User-defined variables (case-insensitive keys).
     private var variableStore: [String: Value] = [:]
     /// Preserves the most recent display casing of each defined variable name.
     private var variableNames: [String: String] = [:]
+    /// User-defined inline functions (case-insensitive keys).
+    private var functionStore: [String: UserFunction] = [:]
+    /// Preserves the most recent display casing of each defined function name.
+    private var functionNames: [String: String] = [:]
+    /// Stack of local parameter scopes for active user-defined function calls.
+    private var scopeStack: [[String: Value]] = []
 
     /// Line index where the current `# Header` section begins (inclusive).
     private var sectionStartLine: Int = 0
@@ -22,9 +41,49 @@ public final class Context {
         variableNames[key] = name
     }
 
-    /// Get a variable (case-insensitive).
+    /// Get a variable (case-insensitive), checking active function parameter scopes first.
     public func getVariable(_ name: String) -> Value? {
-        variableStore[name.lowercased()]
+        let key = name.lowercased()
+        for scope in scopeStack.reversed() {
+            if let local = scope[key] {
+                return local
+            }
+        }
+        return variableStore[key]
+    }
+
+    /// Register or replace an inline user-defined function (case-insensitive).
+    public func setFunction(_ name: String, parameters: [String], body: Expression) {
+        let key = name.lowercased()
+        functionStore[key] = UserFunction(name: name, parameters: parameters, body: body)
+        functionNames[key] = name
+    }
+
+    /// Look up a user-defined function by name (case-insensitive).
+    public func getFunction(_ name: String) -> UserFunction? {
+        functionStore[name.lowercased()]
+    }
+
+    /// Push a local parameter scope for a user-defined function invocation.
+    public func pushScope(_ bindings: [String: Value]) {
+        var lowered: [String: Value] = [:]
+        lowered.reserveCapacity(bindings.count)
+        for (k, v) in bindings {
+            lowered[k.lowercased()] = v
+        }
+        scopeStack.append(lowered)
+    }
+
+    /// Pop the innermost local parameter scope after a user-defined function invocation completes.
+    public func popScope() {
+        if !scopeStack.isEmpty {
+            scopeStack.removeLast()
+        }
+    }
+
+    /// Current user-defined function call nesting depth.
+    public var callDepth: Int {
+        scopeStack.count
     }
 
     /// Lowercased keys of all defined variables (for fast O(1) lookup).
@@ -35,6 +94,16 @@ public final class Context {
     /// Names of all variables currently defined in this context (sorted case-insensitively).
     public var definedVariableNames: [String] {
         variableNames.values.sorted { $0.lowercased() < $1.lowercased() }
+    }
+
+    /// Lowercased keys of all defined inline functions.
+    public var definedFunctionKeys: Set<String> {
+        Set(functionStore.keys)
+    }
+
+    /// Names of all inline functions currently defined in this context (sorted case-insensitively).
+    public var definedFunctionNames: [String] {
+        functionNames.values.sorted { $0.lowercased() < $1.lowercased() }
     }
 
     /// Results for each line index.
@@ -88,7 +157,7 @@ public final class Context {
         if let total = convertedTotal(values, convert: convert) {
             return total
         }
-        return .number(values.compactMap(\.numericValue).reduce(0, +))
+        return .number(DecimalMath.sum(values.compactMap(\.numericValue)))
     }
 
     /// Average of all numbers, currencies, units and percentages in the current section
@@ -110,13 +179,13 @@ public final class Context {
 
         switch convertedTotal(values, convert: convert) {
         case .currency(let total, let code)?:
-            return .currency(total / count, code)
+            return .currency(DecimalMath.divide(total, count), code)
         case .unit(let total, let id, let category)?:
-            return .unit(total / count, id, category)
+            return .unit(DecimalMath.divide(total, count), id, category)
         case let failed?:
             return failed
         case nil:
-            return .number(values.compactMap(\.numericValue).reduce(0, +) / count)
+            return .number(DecimalMath.divide(DecimalMath.sum(values.compactMap(\.numericValue)), count))
         }
     }
 
@@ -137,11 +206,13 @@ public final class Context {
         }
         guard sameKind else { return nil }
 
-        var total: Double = 0
+        var amounts: [Double] = []
+        amounts.reserveCapacity(values.count)
         for value in values {
             guard let amount = convert(value, first) else { return .undefined }
-            total += amount
+            amounts.append(amount)
         }
+        let total = DecimalMath.sum(amounts)
         switch first {
         case .currency(_, let code):
             return .currency(total, code)
@@ -170,13 +241,16 @@ public final class Context {
         if let total = convertedTotal(values, convert: convert) {
             return total
         }
-        return .number(values.compactMap(\.numericValue).reduce(0, +))
+        return .number(DecimalMath.sum(values.compactMap(\.numericValue)))
     }
 
     /// Clears all state.
     public func reset() {
         variableStore.removeAll()
         variableNames.removeAll()
+        functionStore.removeAll()
+        functionNames.removeAll()
+        scopeStack.removeAll()
         lineResults.removeAll()
         aggregateLines.removeAll()
         currentLineIndex = 0
