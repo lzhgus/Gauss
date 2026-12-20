@@ -1,6 +1,7 @@
 import Cocoa
 import GaussEngine
 import KeyboardShortcuts
+import Sparkle
 
 extension KeyboardShortcuts.Name {
     static let toggleGauss = Self("toggleGauss", default: .init(.space, modifiers: .control))
@@ -13,6 +14,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var calculatorWindow: CalculatorWindowController!
     private var currencyUpdater: CurrencyUpdater!
     private var preferencesWindow: PreferencesWindowController?
+    private var updaterController: SPUStandardUpdaterController!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         debugLog("applicationDidFinishLaunching START")
@@ -38,6 +40,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarController = MenuBarController()
         debugLog("MenuBarController created")
 
+        // Initialize Sparkle auto-updater (skip starting automatically under XCTest)
+        let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        updaterController = SPUStandardUpdaterController(
+            startingUpdater: !isRunningTests,
+            updaterDelegate: nil,
+            userDriverDelegate: nil
+        )
+        debugLog("SPUStandardUpdaterController created (startingUpdater=\(!isRunningTests))")
+
         // Create the calculator window controller
         calculatorWindow = CalculatorWindowController(engine: engine)
         debugLog("CalculatorWindowController created")
@@ -57,6 +68,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         menuBarController.onShowPreferences = { [weak self] in
             self?.showPreferences()
+        }
+        menuBarController.onCheckForUpdates = { [weak self] in
+            self?.checkForUpdates()
+        }
+        menuBarController.canCheckForUpdates = { [weak self] in
+            self?.updaterController.updater.canCheckForUpdates ?? false
         }
         menuBarController.isWindowVisible = { [weak self] in
             self?.calculatorWindow.window?.isVisible ?? false
@@ -151,6 +168,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         preferencesWindow?.showWindow(nil)
         preferencesWindow?.window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func checkForUpdates() {
+        NSApp.unhide(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        updaterController.checkForUpdates(nil)
     }
 
     // MARK: - Settings

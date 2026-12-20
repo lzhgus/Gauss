@@ -26,6 +26,10 @@ final class MenuBarController: NSObject {
     var onNewCalculation: (() -> Void)?
     /// Called when the user selects "Preferences...".
     var onShowPreferences: (() -> Void)?
+    /// Called when the user selects "Check for Updates...".
+    var onCheckForUpdates: (() -> Void)?
+    /// Returns whether Sparkle can currently check for updates.
+    var canCheckForUpdates: (() -> Bool)?
     /// Returns whether the calculator window is currently visible.
     var isWindowVisible: (() -> Bool)?
 
@@ -94,6 +98,15 @@ final class MenuBarController: NSObject {
         prefsItem.target = self
         menu.addItem(prefsItem)
 
+        let updatesItem = NSMenuItem(
+            title: "Check for Updates\u{2026}",
+            action: #selector(checkForUpdatesAction),
+            keyEquivalent: ""
+        )
+        updatesItem.target = self
+        updatesItem.tag = 300
+        menu.addItem(updatesItem)
+
         menu.addItem(.separator())
 
         // Informational currency rate status item (non-clickable)
@@ -146,6 +159,10 @@ final class MenuBarController: NSObject {
         onShowPreferences?()
     }
 
+    @objc private func checkForUpdatesAction() {
+        onCheckForUpdates?()
+    }
+
     @objc private func ratesSourceAction() {
         NSWorkspace.shared.open(URL(string: "https://www.exchangerate-api.com")!)
     }
@@ -157,12 +174,19 @@ final class MenuBarController: NSObject {
 
 // MARK: - NSMenuDelegate
 
-extension MenuBarController: NSMenuDelegate {
+extension MenuBarController: NSMenuDelegate, NSMenuItemValidation {
     func menuNeedsUpdate(_ menu: NSMenu) {
         // Update the toggle item title based on window visibility
         if let item = menu.item(withTag: 100) {
             let visible = isWindowVisible?() ?? false
             item.title = visible ? "Hide Gauss" : "Show Gauss"
         }
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.tag == 300 {
+            return canCheckForUpdates?() ?? false
+        }
+        return true
     }
 }
