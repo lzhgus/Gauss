@@ -70,8 +70,11 @@ final class CalculatorWindowController: NSWindowController {
     }
 
     override func showWindow(_ sender: Any?) {
+        let wasVisible = window?.isVisible ?? false
         super.showWindow(sender)
-        moveCaretToFreshLine()
+        if !wasVisible {
+            moveCaretToFreshLine()
+        }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.resultView.update(with: self.lineResults, textView: self.calcTextView)

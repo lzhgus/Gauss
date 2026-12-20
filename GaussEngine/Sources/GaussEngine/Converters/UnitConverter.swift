@@ -35,12 +35,12 @@ public struct UnitConverter {
     }
 
     /// Convert a value from one unit to another, both given by canonical id.
-    /// The caller is responsible for both units being in the same category.
     ///
-    /// - Returns: The converted value, or nil if either unit id is unknown.
+    /// - Returns: The converted value, or nil if either unit id is unknown or they belong to different categories.
     public func convert(_ value: Double, fromUnitId: String, toUnitId: String) -> Double? {
-        guard let (fromUnit, _) = findUnit(byId: fromUnitId),
-              let (toUnit, _) = findUnit(byId: toUnitId) else { return nil }
+        guard let (fromUnit, fromCategory) = findUnit(byId: fromUnitId),
+              let (toUnit, toCategory) = findUnit(byId: toUnitId),
+              fromCategory.category == toCategory.category else { return nil }
         let baseValue = convertToBase(value: value, unit: fromUnit)
         return convertFromBase(value: baseValue, unit: toUnit)
     }

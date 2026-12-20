@@ -50,4 +50,17 @@ final class AppTests: XCTestCase {
     func testFreshLineAddedWhenLastLineHasOnlySpaces() {
         XCTAssertTrue(CalculatorWindowController.needsFreshLine("2 + 2\n  "))
     }
+
+    func testPreferencesWindowFitsAllControlsWithoutClipping() {
+        let controller = PreferencesWindowController()
+        guard let contentView = controller.window?.contentView else {
+            return XCTFail("Preferences window should have a contentView")
+        }
+        contentView.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThanOrEqual(
+            contentView.frame.height,
+            contentView.fittingSize.height,
+            "Preferences window content height must fit all controls"
+        )
+    }
 }

@@ -331,6 +331,12 @@ final class UnitConversionTests: XCTestCase {
         XCTAssertEqual(val, 77, accuracy: 0.0001)
     }
 
+    func testConvertByIdRejectsDifferentCategories() throws {
+        let defs = try DefinitionLoader()
+        let converter = UnitConverter(definitions: defs)
+        XCTAssertNil(converter.convert(1.0, fromUnitId: "meter", toUnitId: "kilogram"))
+    }
+
     // MARK: - Formatted output checks
 
     func testFormattedInchesToCm() {

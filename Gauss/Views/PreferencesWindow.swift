@@ -47,23 +47,30 @@ final class PreferencesWindowController: NSWindowController {
 
     init() {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 350, height: 420),
+            contentRect: NSRect(x: 0, y: 0, width: 350, height: 456),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
         window.title = "Gauss Preferences"
         window.isReleasedWhenClosed = false
-        window.center()
-
-        // Prevent resizing
-        window.minSize = window.frame.size
-        window.maxSize = window.frame.size
 
         super.init(window: window)
 
         setupContentView()
         loadCurrentSettings()
+
+        // Ensure fixed window height always fits all controls without clipping
+        if let contentView = window.contentView {
+            contentView.layoutSubtreeIfNeeded()
+            let requiredHeight = max(456, ceil(contentView.fittingSize.height))
+            window.setContentSize(NSSize(width: 350, height: requiredHeight))
+        }
+        window.center()
+
+        // Prevent resizing
+        window.minSize = window.frame.size
+        window.maxSize = window.frame.size
     }
 
     @available(*, unavailable)
