@@ -36,10 +36,6 @@
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>
-            <key>CFBundleTypeExtensions</key>
-            <array>
-                <string>gauss</string>
-            </array>
             <key>CFBundleTypeName</key>
             <string>Gauss Calculation Note</string>
             <key>CFBundleTypeRole</key>
@@ -48,8 +44,28 @@
             <string>Owner</string>
             <key>LSItemContentTypes</key>
             <array>
+                <string>com.gauss.note</string>
+            </array>
+        </dict>
+    </array>
+    <key>UTExportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeConformsTo</key>
+            <array>
                 <string>public.plain-text</string>
             </array>
+            <key>UTTypeDescription</key>
+            <string>Gauss Calculation Note</string>
+            <key>UTTypeIdentifier</key>
+            <string>com.gauss.note</string>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>gauss</string>
+                </array>
+            </dict>
         </dict>
     </array>
 </dict>

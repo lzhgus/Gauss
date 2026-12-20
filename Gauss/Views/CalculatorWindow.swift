@@ -744,7 +744,10 @@ extension CalculatorWindowController: NSWindowDelegate {
 
     func windowDidResize(_ notification: Notification) {
         saveFrame()
-        resultView.update(with: lineResults, textView: calcTextView)
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.resultView.update(with: self.lineResults, textView: self.calcTextView)
+        }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
