@@ -6,16 +6,16 @@
     <description>Open-source menu bar calculator for macOS</description>
     <language>en</language>
     <item>
-      <title>Version 1.1.1</title>
-      <pubDate>Sun, 18 Oct 2026 06:04:07 +0000</pubDate>
-      <sparkle:version>4</sparkle:version>
-      <sparkle:shortVersionString>1.1.1</sparkle:shortVersionString>
+      <title>Version 1.2.0</title>
+      <pubDate>Sun, 20 Dec 2026 08:46:28 +0000</pubDate>
+      <sparkle:version>5</sparkle:version>
+      <sparkle:shortVersionString>1.2.0</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <enclosure
-        url="https://github.com/lzhgus/Gauss/releases/download/v1.1.1/Gauss-1.1.1.dmg"
+        url="https://github.com/lzhgus/Gauss/releases/download/v1.2.0/Gauss-1.2.0.dmg"
         type="application/octet-stream"
-        sparkle:edSignature="DZX/O1p6bU0017nX8lEIAOVh0PRdJJByZUx7jqGdYiCfnPmAobkHfOe1Dij4J+RlJR2sgCXYTjPh15nolHfdCA=="
-        length="5762676"
+        sparkle:edSignature="nlMNIECVg5581yqLD9UmCZ5dRA1RoI8D9Dd6y26h29xNR2wpQxB3cyKmiOD9GU+UPbCqhDYG5Cu+Hn5IPfYJDg=="
+        length="5785773"
       />
     </item>
   </channel>
