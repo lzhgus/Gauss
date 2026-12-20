@@ -164,4 +164,31 @@ final class IntegrationTests: XCTestCase {
         let result = engine.evaluateLine("1000000")
         XCTAssertEqual(result.formatted, "1,000,000")
     }
+
+    func testCurrencyFormattingRespectsPrecision() {
+        var formatter = ValueFormatter()
+
+        // Default precision (2)
+        XCTAssertEqual(formatter.format(.currency(7.3, "USD")), "$7.30")
+        XCTAssertEqual(formatter.format(.currency(1234.5, "USD")), "$1,234.50")
+        XCTAssertEqual(formatter.format(.currency(0.0067, "USD")), "$0.01")
+        XCTAssertEqual(formatter.format(.currency(7.001, "USD")), "$7")
+
+        // Higher precision (4): shows extra significant digits without padding fiat amounts to 4 zeros
+        formatter.maxDecimalPlaces = 4
+        XCTAssertEqual(formatter.format(.currency(0.0067, "USD")), "$0.0067")
+        XCTAssertEqual(formatter.format(.currency(7.3, "USD")), "$7.30")
+        XCTAssertEqual(formatter.format(.currency(1234.5678, "USD")), "$1,234.5678")
+        XCTAssertEqual(formatter.format(.currency(7.00001, "USD")), "$7")
+
+        // Precision 1
+        formatter.maxDecimalPlaces = 1
+        XCTAssertEqual(formatter.format(.currency(7.34, "USD")), "$7.3")
+        XCTAssertEqual(formatter.format(.currency(7.04, "USD")), "$7")
+
+        // Precision 0
+        formatter.maxDecimalPlaces = 0
+        XCTAssertEqual(formatter.format(.currency(7.6, "USD")), "$8")
+        XCTAssertEqual(formatter.format(.currency(1234.4, "USD")), "$1,234")
+    }
 }

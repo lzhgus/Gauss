@@ -89,21 +89,28 @@ public struct ValueFormatter {
 
     private func formatCurrency(_ amount: Double, code: String) -> String {
         let symbol = currencySymbol(for: code)
+        let maxDigits = max(0, maxDecimalPlaces)
         if amount == amount.rounded() && abs(amount) < 1e15 {
             // Integer amount — no decimals (strip .00)
             return "\(symbol)\(formatWithCommas(Int(amount)))"
         }
-        // Up to 2 decimal places, keep trailing zeros in tenths (e.g., $7.30 stays $7.30)
+        // Respect maxDecimalPlaces while keeping fiat-friendly trailing zeros up to 2 digits
+        // (e.g., $7.30 stays $7.30 even at precision 4, while $0.0067 keeps 4 decimal places).
+        let minDigits = min(2, maxDigits)
         let formatter = NumberFormatter()
-        formatter.maximumFractionDigits = 2
-        formatter.minimumFractionDigits = 2
+        formatter.numberStyle = .decimal
+        formatter.maximumFractionDigits = maxDigits
+        formatter.minimumFractionDigits = minDigits
         formatter.groupingSeparator = ","
         formatter.decimalSeparator = "."
         let formatted = formatter.string(from: NSNumber(value: amount)) ?? String(amount)
         let result = "\(symbol)\(formatted)"
-        // Strip trailing .00 but keep .30, .31 etc.
-        if result.hasSuffix(".00") {
-            return String(result.dropLast(3))
+        // Strip all-zero fractional suffix after rounding (e.g., 7.001 → $7, 7.04 at precision 1 → $7)
+        if minDigits > 0 {
+            let zeroSuffix = "." + String(repeating: "0", count: minDigits)
+            if result.hasSuffix(zeroSuffix) {
+                return String(result.dropLast(zeroSuffix.count))
+            }
         }
         return result
     }
