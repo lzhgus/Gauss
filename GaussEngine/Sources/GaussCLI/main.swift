@@ -1,7 +1,7 @@
 import Foundation
 import GaussEngine
 
-private let gaussCLIVersion = "1.2.0"
+private let gaussCLIVersion = "1.3.0"
 
 private struct CLILineOutput: Encodable {
     let input: String
