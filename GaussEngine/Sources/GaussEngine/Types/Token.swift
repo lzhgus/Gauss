@@ -27,6 +27,7 @@ public enum Token: Equatable {
     case label(String)                  // Label: (before colon)
     case leftParen
     case rightParen
+    case comma                          // ,
 
     // Special
     case string(String)                 // "quoted string" for base64 etc.

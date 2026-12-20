@@ -24,8 +24,14 @@ public final class Context {
     private var functionStore: [String: UserFunction] = [:]
     /// Preserves the most recent display casing of each defined function name.
     private var functionNames: [String: String] = [:]
+    /// Maximum total user-defined function invocations allowed during a single line evaluation.
+    public static let maxFunctionCallsPerLine = 256
+
     /// Stack of local parameter scopes for active user-defined function calls.
     private var scopeStack: [[String: Value]] = []
+
+    /// Running count of user-defined function invocations for the line currently being evaluated.
+    public private(set) var functionCallCount: Int = 0
 
     /// Line index where the current `# Header` section begins (inclusive).
     private var sectionStartLine: Int = 0
@@ -84,6 +90,21 @@ public final class Context {
     /// Current user-defined function call nesting depth.
     public var callDepth: Int {
         scopeStack.count
+    }
+
+    /// Resets the per-line user-defined function call counter before evaluating a new line.
+    public func resetLineFunctionCallCount() {
+        functionCallCount = 0
+    }
+
+    /// Consumes one unit of the per-line user-defined function call budget.
+    /// Returns `false` when the budget has been exhausted.
+    public func consumeFunctionCallBudget() -> Bool {
+        guard functionCallCount < Self.maxFunctionCallsPerLine else {
+            return false
+        }
+        functionCallCount += 1
+        return true
     }
 
     /// Lowercased keys of all defined variables (for fast O(1) lookup).
@@ -251,6 +272,7 @@ public final class Context {
         functionStore.removeAll()
         functionNames.removeAll()
         scopeStack.removeAll()
+        functionCallCount = 0
         lineResults.removeAll()
         aggregateLines.removeAll()
         currentLineIndex = 0

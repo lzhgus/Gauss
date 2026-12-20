@@ -334,4 +334,165 @@ final class P2UpgradeTests: XCTestCase {
         )
         XCTAssertEqual(suggestions.first, "tax")
     }
+
+    // MARK: - PR #20 Must-Fix Regression Tests
+
+    func testMultiArgCommaTokenizationAndComplexArguments() {
+        let tokenizer = Tokenizer(definitions: engine.definitions)
+        let input = "add(1, -2)"
+        let spanned = tokenizer.tokenizeWithSpans(input)
+        let nsInput = input as NSString
+        guard let commaPair = spanned.first(where: { $0.token == .comma }) else {
+            return XCTFail("Expected .comma token in '\(input)'")
+        }
+        XCTAssertEqual(nsInput.substring(with: commaPair.range), ",")
+
+        let doc = """
+        add(a, b) = a + b
+        add(1, -2)
+        add(2, (3 + 4))
+        add((1 + 1), 3)
+        add(2, pi)
+        add(2, sqrt(4))
+        root(2, (16))
+        """
+        let results = engine.evaluateDocument(doc)
+
+        XCTAssertEqual(results[0].value, .undefined)
+        XCTAssertTrue(results[0].spannedTokens.contains { $0.token == .comma && $0.kind == .operator })
+        XCTAssertEqual(results[1].value, .number(-1))
+        XCTAssertEqual(results[2].value, .number(9))
+        XCTAssertEqual(results[3].value, .number(5))
+        if case .number(let v) = results[4].value {
+            XCTAssertEqual(v, 2.0 + .pi, accuracy: 1e-9)
+        } else {
+            XCTFail("Expected number for add(2, pi), got \(results[4].value)")
+        }
+        XCTAssertEqual(results[5].value, .number(4))
+        XCTAssertEqual(results[6].value, .number(4))
+
+        // Date literals with commas remain intact
+        let dec = engine.evaluateLine("Dec 25, 2026")
+        if case .date(let d) = dec.value {
+            let comps = Calendar.current.dateComponents([.year, .month, .day], from: d)
+            XCTAssertEqual(comps.year, 2026)
+            XCTAssertEqual(comps.month, 12)
+            XCTAssertEqual(comps.day, 25)
+        } else {
+            XCTFail("Expected date for 'Dec 25, 2026', got \(dec.value)")
+        }
+
+        let mar = engine.evaluateLine("March 14, 2026")
+        if case .date(let d) = mar.value {
+            let comps = Calendar.current.dateComponents([.year, .month, .day], from: d)
+            XCTAssertEqual(comps.year, 2026)
+            XCTAssertEqual(comps.month, 3)
+            XCTAssertEqual(comps.day, 14)
+        } else {
+            XCTFail("Expected date for 'March 14, 2026', got \(mar.value)")
+        }
+    }
+
+    func testBranchingRecursionDoSShortCircuitsWithinBudget() {
+        let branchingDoc = """
+        f(x) = f(x) + f(x) + f(x)
+        f(1)
+        g(x) = x * 2
+        g(21)
+        """
+        let start = CFAbsoluteTimeGetCurrent()
+        let results = engine.evaluateDocument(branchingDoc)
+        let elapsed = CFAbsoluteTimeGetCurrent() - start
+
+        XCTAssertEqual(results[1].value, .circular)
+        XCTAssertEqual(results[1].formatted, "circular")
+        XCTAssertLessThan(elapsed, 0.5, "Branching recursion must short-circuit in milliseconds")
+
+        // Per-line call budget resets for subsequent lines
+        XCTAssertEqual(results[3].value, .number(42))
+
+        // Nested argument recursion also short-circuits cleanly
+        let nestedDoc = """
+        h(x) = h(h(x)) + h(x)
+        h(1)
+        """
+        let nestedStart = CFAbsoluteTimeGetCurrent()
+        let nestedResults = engine.evaluateDocument(nestedDoc)
+        let nestedElapsed = CFAbsoluteTimeGetCurrent() - nestedStart
+        XCTAssertEqual(nestedResults[1].value, .circular)
+        XCTAssertLessThan(nestedElapsed, 0.5)
+    }
+
+    func testCubicInchUnitVariantAndInKeywordSafety() {
+        let cuIn = engine.evaluateLine("1 cu in to cm3")
+        if case .unit(let val, let id, _) = cuIn.value {
+            XCTAssertEqual(id, "cubic_centimeter")
+            XCTAssertEqual(val, 16.387064, accuracy: 0.001)
+        } else {
+            XCTFail("Expected cubic_centimeter unit for '1 cu in to cm3', got \(cuIn.value)")
+        }
+        XCTAssertEqual(cuIn.formatted, "16.39 cm³")
+
+        // Ensure 'in' conversion keyword after non-compound units is unaffected
+        let meters = engine.evaluateLine("5 m in cm")
+        XCTAssertEqual(meters.value, .unit(500, "centimeter", "length"))
+        XCTAssertEqual(meters.formatted, "500 cm")
+
+        // Standalone inch conversion remains intact
+        let inch = engine.evaluateLine("1 in to cm")
+        XCTAssertEqual(inch.formatted, "2.54 cm")
+    }
+
+    func testNaNUndefinedAndNegativeZeroNormalization() {
+        // Domain errors producing NaN must become .undefined with empty formatted & parsableString
+        for expr in ["sqrt(-1)", "log(-5)", "ln(-1)", "asin(2)", "acos(2)", "fact(-1)", "5 % 0"] {
+            let res = engine.evaluateLine(expr)
+            XCTAssertEqual(res.value, .undefined, "Expected .undefined for '\(expr)', got \(res.value)")
+            XCTAssertEqual(res.formatted, "", "Expected empty formatted for '\(expr)'")
+            XCTAssertEqual(res.parsableString, "", "Expected empty parsableString for '\(expr)'")
+        }
+
+        // ValueFormatter directly given .number(.nan) must never output "∞"
+        let formatter = ValueFormatter(definitions: engine.definitions)
+        XCTAssertEqual(formatter.format(.number(.nan)), "")
+        XCTAssertEqual(formatter.formatParsable(.number(.nan)), "")
+        XCTAssertEqual(formatter.format(.currency(.nan, "USD")), "")
+
+        // Negative zero & rounded negative zero normalization
+        let negZero = engine.evaluateLine("-0")
+        XCTAssertEqual(negZero.value, .number(0.0))
+        XCTAssertEqual(negZero.formatted, "0")
+        XCTAssertEqual(negZero.parsableString, "0")
+
+        let tinyNeg = engine.evaluateLine("-0.0001")
+        XCTAssertEqual(tinyNeg.formatted, "0")
+
+        let negZeroDollar = engine.evaluateLine("-$0")
+        XCTAssertEqual(negZeroDollar.formatted, "$0")
+
+        let tinyNegDollar = engine.evaluateLine("-$0.0001")
+        XCTAssertEqual(tinyNegDollar.formatted, "$0")
+
+        // Non-zero negative currency preserves negative sign
+        let negHalfDollar = engine.evaluateLine("-$0.50")
+        XCTAssertEqual(negHalfDollar.formatted, "$-0.50")
+    }
+
+    func testLargeFactorialAndOutOfRangeIntegerOpsDoNotHangOrTrap() {
+        let start = CFAbsoluteTimeGetCurrent()
+        let hugeFact = engine.evaluateLine("fact(1000000000)")
+        let elapsed = CFAbsoluteTimeGetCurrent() - start
+        XCTAssertEqual(hugeFact.value, .infinity(false))
+        XCTAssertEqual(hugeFact.formatted, "∞")
+        XCTAssertLessThan(elapsed, 0.2)
+
+        let overflowFact = engine.evaluateLine("fact(10^30)")
+        XCTAssertEqual(overflowFact.value, .infinity(false))
+
+        let overflowBitwise = engine.evaluateLine("(10^30) band 1")
+        XCTAssertEqual(overflowBitwise.value, .undefined)
+
+        let overflowRandom = engine.evaluateLine("random between 1 and 10^30")
+        XCTAssertEqual(overflowRandom.value, .undefined)
+    }
 }
