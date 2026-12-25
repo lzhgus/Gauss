@@ -200,8 +200,8 @@ final class P1UpgradeTests: XCTestCase {
             XCTAssertNotNil(engine.definitions.currencyByCode[code], "Missing fiat currency \(code)")
         }
 
-        // Spot-check all 10 cryptocurrencies
-        for crypto in ["BTC", "ETH", "SOL", "USDT", "USDC", "BNB", "XRP", "DOGE", "ADA", "TON"] {
+        // Spot-check all 11 cryptocurrencies
+        for crypto in ["BTC", "ETH", "SOL", "USDT", "USDC", "BNB", "XRP", "DOGE", "ADA", "TON", "XNO"] {
             let def = engine.definitions.currencyByCode[crypto]
             XCTAssertNotNil(def, "Missing crypto \(crypto)")
             XCTAssertEqual(def?.symbolPosition, "suffix")
@@ -235,6 +235,24 @@ final class P1UpgradeTests: XCTestCase {
             XCTFail("Expected KWD conversion to work")
         }
         XCTAssertNotNil(engine.currencyConverter.convert(1, from: "ETH", to: "USD"))
+    }
+
+    func testNanoXNOCurrency() {
+        // Nano (XNO) converts through its static fallback rate, like the other cryptos
+        if case .currency(let usd, let code) = engine.evaluateLine("10 XNO in USD").value {
+            XCTAssertEqual(code, "USD")
+            XCTAssertGreaterThan(usd, 0)
+        } else {
+            XCTFail("Expected 10 XNO in USD to return USD currency")
+        }
+        XCTAssertTrue(engine.evaluateLine("$50 in xno").formatted.hasSuffix(" XNO"))
+
+        // "nano" stays the SI prefix, not the coin
+        if case .unit(_, let id, _) = engine.evaluateLine("5 nanometers in m").value {
+            XCTAssertEqual(id, "meter")
+        } else {
+            XCTFail("Expected nanometers to stay a length unit")
+        }
     }
 
     // MARK: - P1-2: CSS Units & Variable Overrides

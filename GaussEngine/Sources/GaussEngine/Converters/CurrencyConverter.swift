@@ -50,6 +50,7 @@ public final class CurrencyConverter {
             "DOGE": 1.0 / 0.25,
             "ADA": 1.0 / 0.75,
             "TON": 1.0 / 5.0,
+            "XNO": 1.0 / 0.22,
         ]
     }
 
