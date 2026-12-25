@@ -5,7 +5,7 @@ currency conversion, color conversion, base64, date math, and syntax
 highlighting with autocomplete — all in a floating window summoned by a global
 hotkey.
 
-**Free and open source.**
+**Free and open source.** [Website](https://www.awesomemacapp.com/app/gauss)
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14.0%2B-blue)
 ![Swift 5.9](https://img.shields.io/badge/Swift-5.9-orange)
