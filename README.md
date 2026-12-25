@@ -15,7 +15,7 @@ hotkey.
 
 Download the latest signed and notarized build from GitHub Releases:
 
-→ **[Gauss on GitHub Releases](https://github.com/lzhgus/Gauss/releases/latest)**
+→ **[Gauss on GitHub Releases](https://dl.lzhgus.com/gauss/latest?src=readme)**
 
 Download the `.dmg`, drag Gauss to your Applications folder, and launch it. A
 calculator icon appears in your menu bar; press **Ctrl+Space** anywhere to bring
