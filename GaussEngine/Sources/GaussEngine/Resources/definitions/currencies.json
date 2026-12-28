@@ -1041,6 +1041,13 @@
       "variants": ["TON", "ton", "toncoin"],
       "format": "TON",
       "symbolPosition": "suffix"
+    },
+    {
+      "code": "XNO",
+      "symbol": "XNO",
+      "variants": ["XNO", "xno"],
+      "format": "XNO",
+      "symbolPosition": "suffix"
     }
   ]
 }

@@ -34,6 +34,7 @@ final class CurrencyUpdater {
         "dogecoin": "DOGE",
         "cardano": "ADA",
         "the-open-network": "TON",
+        "nano": "XNO",
     ]
 
     init(currencyConverter: CurrencyConverter) {
