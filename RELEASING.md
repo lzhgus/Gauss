@@ -51,14 +51,18 @@ git push origin gh-pages
 1. Bump the version in `project.yml`:
    - `MARKETING_VERSION` (e.g. `"1.1.0"`) — user-facing version
    - `CURRENT_PROJECT_VERSION` (e.g. `3`) — build number, must increment every release
-2. Commit and push:
+   - `gaussCLIVersion` in `GaussEngine/Sources/GaussCLI/main.swift` — same as `MARKETING_VERSION`
+2. Open a pull request with the bump and merge it (`main` does not accept direct pushes):
    ```bash
-   git add project.yml
+   git checkout -b chore/release-1.1.0
+   git add project.yml GaussEngine/Sources/GaussCLI/main.swift
    git commit -m "chore: bump version to 1.1.0"
-   git push
+   git push -u origin chore/release-1.1.0
+   gh pr create --fill
    ```
-3. Tag and push the tag:
+3. After the merge, tag `main` and push the tag:
    ```bash
+   git checkout main && git pull
    git tag v1.1.0
    git push origin v1.1.0
    ```
@@ -67,20 +71,24 @@ git push origin gh-pages
    - re-signs the Sparkle framework with Developer ID
    - notarizes the app and DMG with Apple
    - creates a **draft** GitHub Release with the DMG + ZIP attached
-   - signs the DMG with the Sparkle EdDSA key and pushes `appcast.xml` to `gh-pages`
+   - signs the DMG with the Sparkle EdDSA key and stages the appcast on `gh-pages` as `pending/<tag>.xml`
 5. Review the draft release at `https://github.com/lzhgus/Gauss/releases` and **publish** it.
+   Publishing runs the **Publish Appcast** workflow, which moves the staged file to
+   `appcast.xml` and so offers the update to existing users.
 
 ## How Users Get Updates
 
-- Sparkle checks `https://lzhgus.github.io/Gauss/appcast.xml` periodically (default: every 24 hours)
+- Sparkle checks `https://dl.lzhgus.com/appcast/gauss.xml` periodically (default: every 24 hours)
 - Users can also manually check via **Settings → "Check for Updates…"**
+- That URL serves the `gh-pages` appcast with a 5-minute cache. Versions up to 1.3.0 read `https://lzhgus.github.io/Gauss/appcast.xml` directly, so keep both working
 - The DMG is downloaded from GitHub Releases
 
 ## Infrastructure
 
 | Component | Location |
 |-----------|----------|
-| Appcast URL | `https://lzhgus.github.io/Gauss/appcast.xml` (gh-pages branch) |
+| Appcast URL | `https://dl.lzhgus.com/appcast/gauss.xml` (serves the file below) |
+| Appcast source | `https://lzhgus.github.io/Gauss/appcast.xml` (gh-pages branch) |
 | Release binaries | `https://github.com/lzhgus/Gauss/releases` |
 | EdDSA public key | `Gauss/Info.plist` → `SUPublicEDKey` |
 | EdDSA private key | GitHub Secret `SPARKLE_PRIVATE_KEY` |
@@ -99,7 +107,9 @@ git push origin gh-pages
 
 **EdDSA key lost / rotated** — Run `generate_keys` (from Sparkle) to create a new keypair. Update `SUPublicEDKey` in `Gauss/Info.plist` and the `SPARKLE_PRIVATE_KEY` secret. Users on the old key will need to re-download manually (one-time).
 
-**Appcast not updating** — Confirm the `gh-pages` branch exists and GitHub Pages is enabled (Settings → Pages → Source: `gh-pages`). The workflow pushes `appcast.xml` to that branch on every tag.
+**Appcast not updating** — Confirm the `gh-pages` branch exists and GitHub Pages is enabled (Settings → Pages → Source: `gh-pages`). The appcast goes live when the release is published, not when the tag is pushed: check the **Publish Appcast** run, and that `pending/<tag>.xml` existed on `gh-pages`.
+
+**Job "was not acquired by Runner"** — GitHub had no free macOS runner, and nothing ran. Re-run it with `gh run rerun <run-id>`.
 
 ## Local fallback release (optional)
 

@@ -298,7 +298,7 @@ jobs:
             build/releases/*.dmg
             build/releases/*.zip
 
-      - name: Update Sparkle appcast on gh-pages
+      - name: Stage Sparkle appcast on gh-pages
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
@@ -334,7 +334,10 @@ jobs:
             https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/lzhgus/Gauss.git /tmp/gh-pages
           cd /tmp/gh-pages
 
-          cat > appcast.xml << APPCAST
+          # Staged only: publish-appcast.yml makes it live when the release is published
+          APPCAST_FILE="pending/${GITHUB_REF_NAME}.xml"
+          mkdir -p pending
+          cat > "$APPCAST_FILE" << APPCAST
           <?xml version="1.0" encoding="utf-8"?>
           <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
             <channel>
@@ -360,10 +363,10 @@ jobs:
           APPCAST
 
           # Remove leading whitespace from heredoc indentation
-          sed -i '' 's/^          //' appcast.xml
+          sed -i '' 's/^          //' "$APPCAST_FILE"
 
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add appcast.xml
-          git commit -m "Update appcast for v${VERSION}"
+          git add "$APPCAST_FILE"
+          git commit -m "Stage appcast for v${VERSION}"
           git push

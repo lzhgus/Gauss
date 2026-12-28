@@ -1,0 +1,33 @@
+name: Publish Appcast
+
+# build-release.yml stages the signed appcast in gh-pages under pending/.
+# It goes live only once the draft release is published, so Sparkle never
+# offers a DMG that cannot be downloaded yet.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout gh-pages
+        uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+
+      - name: Promote staged appcast
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          mv "pending/${TAG}.xml" appcast.xml
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A pending appcast.xml
+          git commit -m "Publish appcast for ${TAG}"
+          git push
