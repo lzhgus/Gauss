@@ -3,7 +3,7 @@ import XCTest
 
 /// Comprehensive tests for Phase P1 upgrades in GaussEngine:
 /// - P1-1: SpannedToken with exact UTF-16 NSRange (ASCII, CJK, Emoji, leading spaces) & semantic kinds
-/// - P1-2: Dynamic SI/IEC prefixes from prefixes.json, expanded ~160 fiats + 10 cryptos, CSS units & variable overrides
+/// - P1-2: Dynamic SI/IEC prefixes from prefixes.json, expanded ~160 fiats + 11 cryptos, CSS units & variable overrides
 /// - P1-4: Section-scoped sum/avg & grandtotal, inline quoted comments, harmless NL labels, offline TimeZone, NSDataDetector dates
 /// - P1-5: Lossless parsableString for dual-format clipboard
 final class P1UpgradeTests: XCTestCase {
@@ -192,7 +192,7 @@ final class P1UpgradeTests: XCTestCase {
     // MARK: - P1-2: Expanded Fiats & Cryptocurrencies
 
     func testExpandedFiatCurrenciesAndCryptos() {
-        // ~160 fiats + 10 cryptos
+        // ~160 fiats + 11 cryptos
         XCTAssertGreaterThanOrEqual(engine.definitions.currencies.count, 165)
 
         // Spot-check newly added ISO-4217 fiats
@@ -217,7 +217,7 @@ final class P1UpgradeTests: XCTestCase {
         }
 
         // Suffix formatting for crypto
-        let toBtc = engine.evaluateLine("$90000 in BTC")
+        let toBtc = engine.evaluateLine("$48000 in BTC")
         XCTAssertEqual(toBtc.formatted, "1 BTC")
 
         // Small crypto amounts do not round down to "0 BTC"
@@ -241,7 +241,7 @@ final class P1UpgradeTests: XCTestCase {
         // Nano (XNO) converts through its static fallback rate, like the other cryptos
         if case .currency(let usd, let code) = engine.evaluateLine("10 XNO in USD").value {
             XCTAssertEqual(code, "USD")
-            XCTAssertGreaterThan(usd, 0)
+            XCTAssertEqual(usd, 2.1, accuracy: 0.001)
         } else {
             XCTFail("Expected 10 XNO in USD to return USD currency")
         }

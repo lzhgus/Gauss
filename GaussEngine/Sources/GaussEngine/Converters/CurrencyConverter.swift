@@ -40,17 +40,17 @@ public final class CurrencyConverter {
             "BRL": 4.97,
             "MXN": 17.15,
             // Static crypto fallback rates (coins per 1 USD)
-            "BTC": 1.0 / 90000.0,
-            "ETH": 1.0 / 3000.0,
-            "SOL": 1.0 / 180.0,
+            "BTC": 1.0 / 48000.0,
+            "ETH": 1.0 / 1550.0,
+            "SOL": 1.0 / 59.0,
             "USDT": 1.0,
             "USDC": 1.0,
-            "BNB": 1.0 / 600.0,
-            "XRP": 1.0 / 2.2,
-            "DOGE": 1.0 / 0.25,
-            "ADA": 1.0 / 0.75,
-            "TON": 1.0 / 5.0,
-            "XNO": 1.0 / 0.22,
+            "BNB": 1.0 / 460.0,
+            "XRP": 1.0 / 0.78,
+            "DOGE": 1.0 / 0.047,
+            "ADA": 1.0 / 0.12,
+            "TON": 1.0 / 0.7,
+            "XNO": 1.0 / 0.21,
         ]
     }
 
