@@ -4,7 +4,7 @@
 
 <h1 align="center">Gauss</h1>
 
-<p align="center"><strong>A native macOS menu bar calculator.</strong></p>
+<p align="center"><strong>A notepad-style calculator for macOS.</strong></p>
 
 A native macOS menu bar calculator. Multi-line expressions, variables, unit and
 currency conversion, color conversion, base64, date math, and syntax
