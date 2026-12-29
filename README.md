@@ -1,4 +1,10 @@
-# Gauss
+<p align="center">
+  <img src="assets/icon.png" width="128" height="128" alt="Gauss app icon">
+</p>
+
+<h1 align="center">Gauss</h1>
+
+<p align="center"><strong>A notepad-style calculator for macOS.</strong></p>
 
 A native macOS menu bar calculator. Multi-line expressions, variables, unit and
 currency conversion, color conversion, base64, date math, and syntax
@@ -10,6 +16,10 @@ hotkey.
 ![macOS 14+](https://img.shields.io/badge/macOS-14.0%2B-blue)
 ![Swift 5.9](https://img.shields.io/badge/Swift-5.9-orange)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green)
+
+<p align="center">
+  <img src="assets/hero.png" width="720" alt="Gauss notepad calculator showing an invoice with variables, tax, currency conversion, unit conversion, and date math">
+</p>
 
 ## Download
 
@@ -41,6 +51,28 @@ Updates are delivered automatically via [Sparkle](https://sparkle-project.org)
 - **Percentages** — `tax on price`, `discount off total`, `20% of 500`.
 - **Syntax highlighting** with autocomplete and ghost-text suggestions.
 - **Global hotkey** — **Ctrl+Space** to toggle the calculator from anywhere.
+
+## Screenshots
+
+<p align="center">
+  <img src="assets/unit-conversion.png" width="720" alt="Gauss converting inches, Celsius, kilograms, and megabytes on separate lines">
+</p>
+
+<p align="center">
+  <img src="assets/currency.png" width="720" alt="Gauss converting dollars, yen, and pounds with live currency results">
+</p>
+
+<p align="center">
+  <img src="assets/dev-tools.png" width="720" alt="Gauss converting a hex color to RGB, encoding text as base64, and converting hex and binary numbers">
+</p>
+
+<p align="center">
+  <img src="assets/date-math.png" width="720" alt="Gauss evaluating dates, date offsets, square root, and factorial">
+</p>
+
+<p align="center">
+  <img src="assets/autocomplete.png" width="720" alt="Gauss showing ghost-text autocomplete while typing celsius">
+</p>
 
 ## Build from Source
 
