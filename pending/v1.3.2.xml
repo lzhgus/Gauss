@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>Gauss Updates</title>
+    <link>https://lzhgus.github.io/Gauss/appcast.xml</link>
+    <description>Open-source menu bar calculator for macOS</description>
+    <language>en</language>
+    <item>
+      <title>Version 1.3.2</title>
+      <pubDate>Tue, 29 Dec 2026 23:35:01 +0000</pubDate>
+      <sparkle:version>8</sparkle:version>
+      <sparkle:shortVersionString>1.3.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://github.com/lzhgus/Gauss/releases/download/v1.3.2/Gauss-1.3.2.dmg"
+        type="application/octet-stream"
+        sparkle:edSignature="dM4umrYdFs/xC8HGpb2H0Hg5BFFloJE86/VLTEcxF+pAqp7uC0k7poEysCJcYV6/y3CJvlGhEIkgpIWxb+6FBA=="
+        length="2907999"
+      />
+    </item>
+  </channel>
+</rss>
